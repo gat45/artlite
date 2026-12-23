@@ -62,7 +62,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from . import settings
@@ -160,20 +160,14 @@ class ProfileConfig:
 
     mode: str  # "counters" | "trace"
     out_dir: str
-    counter_specs: list[CounterSpec] = field(
-        default_factory=lambda: [CounterSpec("core", s, e) for s, e in _DEFAULT_COUNTER_PAIRS]
-    )
-    trace_size: int = 4 * 1024 * 1024
-    trace_events: list | None = None
-    trace_tiles: TileSelection = TileSelection()
-    trace_lateral: bool = False
-    trace_distribute: bool = False
-    convert: bool = True
-    sample_every: int = 1
-
-    # The fields that never change a design or its build (where the output goes, what is done with it): every other
-    # field is in ``cache_key``.
-    RUNTIME_FIELDS = frozenset({"out_dir", "convert", "sample_every"})
+    counter_specs: list[CounterSpec]
+    trace_size: int
+    trace_events: list | None
+    trace_tiles: TileSelection
+    trace_lateral: bool
+    trace_distribute: bool
+    convert: bool
+    sample_every: int
 
     def __post_init__(self) -> None:
         validate_counter_specs(self.counter_specs)
@@ -187,7 +181,7 @@ class ProfileConfig:
             return None
         counter_specs = [CounterSpec("core", s, e) for s, e in _DEFAULT_COUNTER_PAIRS]
         if spec := settings.PROFILE_COUNTERS.get(environ):
-            counter_specs = _parse_counter_specs(spec)
+            counter_specs = parse_counter_specs(spec)
         trace_events = _parse_events(spec) if (spec := settings.PROFILE_EVENTS.get(environ)) else None
         return cls(
             mode=raw if raw in ("counters", "trace") else "counters",
@@ -204,7 +198,8 @@ class ProfileConfig:
 
     def cache_key(self) -> tuple:
         """What the configuration changes in a design (part of the build's cache key): trace parameters shape the
-        MLIR, counters are injected by the build."""
+        MLIR, counters are injected by the build. The other fields (``out_dir``, ``convert``, ``sample_every``) never
+        change a design or its build."""
         if self.mode == "trace":
             return (
                 "trace", self.trace_size, str(self.trace_events), self.trace_tiles.text, self.trace_lateral,
@@ -212,7 +207,7 @@ class ProfileConfig:
             )
         return "counters", [tuple(spec) for spec in self.counter_specs]
 
-    def counter_readout(self, modules: tuple[str, ...] = ("core", "mem")) -> list[tuple[int, str]]:
+    def counter_readout(self, modules: tuple[str, ...]) -> list[tuple[int, str]]:
         """(register address, label) for each configured counter in `modules`."""
         out: list[tuple[int, str]] = []
         for module in modules:
@@ -252,7 +247,7 @@ _MOD_PREFIXES = {
 }
 
 
-def _parse_counter_specs(text: str) -> list[CounterSpec]:
+def parse_counter_specs(text: str) -> list[CounterSpec]:
     """Parse "33:34,m:77:77,mt:21:29,sh:14:22" into counter specs; module prefixes select the tile module: none =
     core module, m: = core-tile memory module, mt: = memory tile (row 1), sh: = shim/PL tile (row 0). Event names
     are accepted."""

@@ -297,24 +297,22 @@ def test_prefill_caches(quant: str, size: str, kv_k: str, n: int, p0: int) -> No
     from artlite.gguf_model import GGUFFile
     from models.llama.overlay import LlamaOverlay
     from models.llama.prefill import LlamaPrefill
-    from models.llama.tokenizer import load_tokenizer
     from models.tokenizer import BpeTokenizer
 
     from ..common import essay
 
-    qwen3 = size.startswith("qwen3:")
     if quant == "PARO":  # (a checkpoint directory: its inputs rotated, ``prefill.rotate``)
         from artlite.hf_model import HfModel
         from artlite.model_config import checkpoint
 
         path = checkpoint(size)
         require(path)
-        g, qwen3 = HfModel(path), size.startswith("qwen3")
+        g = HfModel(path)
     else:
         path = llama_path(quant, size)
         g = GGUFFile(path)
     layers = [0, 1, 2, 3]
-    ids = (BpeTokenizer(g) if qwen3 else load_tokenizer(path)).encode(essay("apple.txt"))[:p0 + n]
+    ids = BpeTokenizer(g).encode(essay("apple.txt"))[:p0 + n]
     x = g.rows("token_embd.weight", ids)
     ov = LlamaOverlay(g, layers=layers, vocab=2048, max_positions=1024, kv_k=kv_k)
     ov.load()
@@ -355,14 +353,14 @@ def test_prefill_sequences() -> None:
     from artlite.gguf_model import GGUFFile
     from models.llama.overlay import LlamaOverlay
     from models.llama.prefill import LlamaPrefill
-    from models.llama.tokenizer import load_tokenizer
+    from models.tokenizer import BpeTokenizer
 
     from ..common import essay
 
     path = llama_path("Q4_K_M", "1B")
     g = GGUFFile(path)
     layers, NP, G = [0, 1, 2, 3], (67, 141), 40  # (the prompts' tokens, the generated ones)
-    ids = load_tokenizer(path).encode(essay("apple.txt"))
+    ids = BpeTokenizer(g).encode(essay("apple.txt"))
     xs = [np.asarray(g.rows("token_embd.weight", ids[400 * s:400 * s + n + G]), np.float32) for s, n in enumerate(NP)]
     ov = LlamaOverlay(g, layers=layers, vocab=2048, max_positions=1024, sequences=2)
     ov.load()
@@ -398,7 +396,7 @@ def test_prefill_sequences() -> None:
 
     prompt(0, 0)
     prompt(1, 1)
-    assert all(0 in ov._vrings[s].from_prefill for s in range(2)), "both sequences' caches as their prefills left them"
+    assert all(0 in ov.vrings[s].from_prefill for s in range(2)), "both sequences' caches as their prefills left them"
     pos = list(NP)
     ov.select(0)
     for _ in range(3):  # (sequence 0 alone: its rings hold its open record from here on)

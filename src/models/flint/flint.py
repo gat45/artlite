@@ -6,7 +6,7 @@ trained INT4 codes in groups of 64, stored as GGUF Q4_1 pairs) runs as Q4_1_64 t
 
 A decode dispatch runs up to 4 consecutive tokens through every layer and the LM head on one stream of the weights
 (``flint.overlay.FlintOverlay``): the projections and the experts on the main cores and their helpers, the routing on the
-helpers (the experts' tiles pushed by the columns themselves: ``moe.route``), the attention and its KV caches on the
+helpers (the experts' tiles pushed by the columns themselves: ``decode.route``), the attention and its KV caches on the
 attention cores. Prompts run in chunks of up to 8192 tokens through the prefill (``flint.prefill.FlintPrefill``:
 layer-major from one library ELF on the same weight image, the host routing each MoE layer's tokens between its pieces),
 which leaves the caches the decode continues from. The host reads the tokens' embedding rows from the mapped file and
@@ -36,7 +36,6 @@ but +0.013 nats a token in teacher-forced text, worse on every one of six essays
 
 import itertools
 import os
-from collections.abc import Iterator
 from collections.abc import Sequence as Seq
 
 import numpy as np
@@ -54,9 +53,9 @@ from ..lanes import alone
 from ..model import QWEN_MARKERS, Model
 from ..npu_model import Checkpoint
 from ..overlay_model import OverlayModel
-from ..sampling import TOP_K_ALL, Mask, Penalties, Probs, Sampling
-from ..sequence import token_ids
+from ..sampling import TOP_K_ALL, Penalties, Sampling
 from ..spec_options import drafter_type
+from ..templating import drop_reasoning
 from ..tokenizer import BpeTokenizer, chat_prompt
 from .image import FlintImage
 from .overlay import FlintOverlay
@@ -104,23 +103,17 @@ class NpuFlint(OverlayModel):
         self.position = 0
         self._open_lanes()
 
-    @property
-    def capacity(self) -> int:
-        return self.overlay.max_positions
-
     def describe(self) -> str:
         ov, f = self.overlay, self.dflash
         d = "" if f is None else (f", DFlash2 drafter {os.path.basename(f.gguf.path)} ({f.image.nbytes / 1e9:.2f} GB, "
                                   f"{f.sizes['KV'] / 1e6:.0f} MB of records)")
-        kv = f"{ov.sizes['KV'] / 1e6:.0f} MB of KV cache"
         return (f"{ov.image.nbytes / 1e9:.2f} GB of weights ({ov.image.streamed_bytes() / 1e9:.2f} GB dense), "
-                f"{kv if ov.sequences == 1 else f'{ov.sequences} sequences of {kv} each'} ({self.capacity} positions, K "
-                f"{'hi + lo' if ov.kp == 2 else 'single'}){d}")
+                f"{self._kv_phrase()} ({self.capacity} positions, K {'hi + lo' if ov.kp == 2 else 'single'}){d}")
 
     def _load_drafters(self) -> None:
         if self.dflash is not None:
             self.dflash.load()
-            self._mask = self._rows([self.dflash.cfg.mask_token])[0]
+            self._mask = self._embed([self.dflash.cfg.mask_token])[0]
 
     def _open_lanes(self) -> None:
         """(the drafter's rounds: a lane's own)"""
@@ -209,16 +202,6 @@ class NpuFlint(OverlayModel):
         if self.flash is not None and self._rounds is not None:
             self.flash.lost = bool(state.get("lost"))
 
-    def _rows(self, tokens: list[int]) -> np.ndarray:
-        """The tokens' embedding rows (n, hidden) fp32."""
-        return self.gguf.rows("token_embd.weight", tokens)
-
-    def _step_inputs(self, tokens: list[int]) -> tuple:
-        return (self._rows(tokens),)
-
-    def _chunk_inputs(self, tokens: list[int], *, first: bool) -> tuple:
-        return (self._rows(tokens),)
-
     # ------------------------------------------------------------------
     # The drafter's rounds (``models.dflash``)
     # ------------------------------------------------------------------
@@ -265,17 +248,6 @@ class NpuFlint(OverlayModel):
         if fd is not None:
             fd.found()
 
-    def generate(self, logits: np.ndarray, max_tokens: int, sampling: Sampling, prompt: Seq[int] = (),
-                 mask: Mask | None = None, probs: Probs | None = None, *, drafts: int | None = None) -> Iterator[int]:
-        """(the drafter's table follows the prompt and each token: ``HeadTable.see``)"""
-        see = self._table.see if self._follows else None
-        if see is not None:
-            see(token_ids(prompt))
-        for token in super().generate(logits, max_tokens, sampling, prompt, mask, probs, drafts=drafts):
-            if see is not None:
-                see((token,))
-            yield token
-
     def _mtp(self, token: int, k: int, penalties: Penalties) -> list[int]:
         return self.flash.block(token, k)
 
@@ -302,11 +274,6 @@ class NpuFlint(OverlayModel):
         self.position = p + m
         if self.flash is not None:
             self.flash.kept(p, m, 0, len(tokens), 0)
-
-    def _chunk_logits(self, token: int, n: int) -> np.ndarray:
-        """(the LM head alone on the chunk's last output row)"""
-        x = self.prefill.hidden(n - 1)
-        return self._dispatch(lambda: self.overlay.logits_of(x))
 
 
 class Flint(Model):
@@ -346,14 +313,8 @@ class Flint(Model):
         """The chat template's text of a conversation up to the assistant's turn (``preserve``: the earlier replies keep
         their ``reasoning_content``; the template has no thinking switch: the model thinks when it opens ``<think>``)."""
         if not preserve:
-            messages = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
+            messages = drop_reasoning(messages)
         return chat_prompt(self.gguf, messages, tools=tools, template=self.chat_template, **(variables or {}))
-
-    def chat(self, messages: list[dict[str, object]], *, think: bool = False,
-             tools: list[dict[str, object]] | None = None, preserve: bool = False,
-             variables: dict[str, object] | None = None) -> list[int]:
-        return self.tokenizer.encode(self.chat_text(messages, think=think, tools=tools, preserve=preserve,
-                                                    variables=variables))
 
     def sampling(self, *, think: bool = False) -> Sampling:
         """The file's sampling (general.sampling.*: temperature 1, top-p 0.95, top-k 20)."""

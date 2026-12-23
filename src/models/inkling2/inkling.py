@@ -45,6 +45,7 @@ from ..overlay_model import OverlayModel
 from ..sampling import TOP_K_ALL, Penalties, Sampling
 from ..sequence import Sequence as Tokens
 from ..spec_options import drafter_type
+from ..templating import drop_reasoning
 from ..tokenizer import BpeTokenizer, chat_prompt
 from .dspark import DSparkOverlay, MarkovChain
 from .overlay import InklingOverlay
@@ -132,15 +133,10 @@ class NpuInkling(OverlayModel):
         if self.dspark is not None:
             self.dspark.dev.open()
 
-    @property
-    def capacity(self) -> int:
-        return self.overlay.max_positions
-
     def describe(self) -> str:
         ov, d = self.overlay, self.dspark
-        kv = f"{ov.sizes['KV'] / 1e6:.0f} MB of KV cache and conv state"
         out = (f"{ov.image.nbytes / 1e9:.2f} GB of weights ({ov.image.streamed_bytes() / 1e9:.2f} GB dense), "
-               f"{kv if ov.sequences == 1 else f'{ov.sequences} sequences of {kv} each'} ({self.capacity} positions, K "
+               f"{self._kv_phrase('KV cache and conv state')} ({self.capacity} positions, K "
                f"{'hi + lo' if ov.kp == 2 else 'single'})")
         if d is not None:
             out += f", DSpark drafter ({d.image.nbytes / 1e9:.2f} GB, {d.sizes['KV'] / 1e6:.0f} MB of records)"
@@ -308,7 +304,7 @@ class NpuInkling(OverlayModel):
             self._pend, self._shadow, self._hist = {}, [], {}
         super().restore(position, checkpoint)
 
-    def _inputs(self, tokens: list[int] | Tokens) -> np.ndarray:
+    def _embed(self, tokens: list[int] | Tokens) -> np.ndarray:
         """The first visit's inputs (n, hidden) fp32: a text token's embedding row RMS-normed with ``token_embd_norm``,
         a sequence's given row (an image's) as it is (llama.cpp's)."""
         seq = tokens if isinstance(tokens, Tokens) else Tokens.text(tokens)
@@ -322,11 +318,6 @@ class NpuInkling(OverlayModel):
             x[seq.given] = seq.rows
         return x
 
-    def _step_inputs(self, tokens: list[int] | Tokens) -> tuple:
-        """(the first visit's inputs (n, hidden), its one state, the slots first: ``_inputs``; a joint step of several
-        sequences joins the lanes' slots)"""
-        return (self._inputs(tokens),)
-
     def _prefill_run(self, args: tuple, T: int, n: int, sets: Sequence[int] | None = None) -> None:
         """(the drafter's waiting rows before the chunk injected; the chunk writes its records of the chunk's positions,
         its last position's taps wait for the next round's f_rnn)"""
@@ -338,10 +329,6 @@ class NpuInkling(OverlayModel):
             if d.next == p0:  # (the drafter follows the sequence)
                 d.next = p0 + n
             self._pend = {p0 + n - 1: self.prefill.last_tap}
-
-    def _chunk_inputs(self, tokens: list[int] | Tokens, *, first: bool) -> tuple:
-        """(the chunk's first visit's inputs (n, hidden): ``_inputs``)"""
-        return (self._inputs(tokens),)
 
 
 class Inkling(Model):
@@ -389,25 +376,14 @@ class Inkling(Model):
         ``reasoning_effort`` or its default; else "none", unless ``variables`` give one; ``preserve``: the earlier
         replies keep their ``reasoning_content``)."""
         if not preserve:
-            messages = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
+            messages = drop_reasoning(messages)
         variables = dict(variables or {})
         if not think:
             variables.setdefault("reasoning_effort", "none")
         return chat_prompt(self.gguf, messages, tools=tools, template=self.chat_template, **variables)
 
-    def chat(self, messages: list[dict[str, object]], *, think: bool = False,
-             tools: list[dict[str, object]] | None = None, preserve: bool = False,
-             variables: dict[str, object] | None = None) -> list[int] | Tokens:
-        text = self.chat_text(messages, think=think, tools=tools, preserve=preserve, variables=variables)
-        images = [p["image"] for m in messages if isinstance(m.get("content"), list) for p in m["content"]
-                  if isinstance(p, dict) and p.get("type") == "image"]
-        if not images:
-            return self.tokenizer.encode(text)
-        if self.vision is None:
-            raise ValueError(f"{self.name}: images need its vision encoder (an mmproj file)")
-        seq = vision_host.image_prompt(text, images, self.tokenizer.encode, self.vision.sequence)
-        self.vision_ran()
-        return seq
+    def chat_ids(self, text: str, messages: list[dict[str, object]]) -> list[int] | Tokens:
+        return self.image_ids(text, messages, vision_host.image_prompt)
 
     def sampling(self, *, think: bool = False) -> Sampling:
         """The file's sampling (general.sampling.*: temperature 1, top-k 0 (all), top-p 1, min-p 0)."""

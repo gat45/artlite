@@ -56,6 +56,15 @@ def essay(name: str) -> str:
         return f.read()
 
 
+def image_messages(image: str | None) -> list[dict[str, object]]:
+    """The media tests' chat prompt: an essay paragraph, the image (``image``: its file, as the app's image part; None:
+    the template's part alone), more essay and the question."""
+    words = essay("founders.txt").split()
+    before, after = " ".join(words[:90]), " ".join(words[90:300]) + "\n\nDescribe the image."
+    img = {"type": "image"} | ({"image": image} if image else {})
+    return [{"role": "user", "content": [{"type": "text", "text": before}, img, {"type": "text", "text": after}]}]
+
+
 def essays() -> str:
     """The whole corpus: the essays concatenated sorted by file name."""
     names = sorted(n for n in os.listdir(ESSAYS_DIR) if n.endswith(".txt")) if os.path.isdir(ESSAYS_DIR) else []
@@ -180,7 +189,7 @@ def forced_drafts(npu: Any, tokens: list[int], first: int, *, turns: Sequence[in
     it): the guesses (of the tokens after it) and the model's logits (vocab,) fp32 of the next token. A drafter with a
     head table (``_table``) sees all the tokens first: runs over the same tokens draft from the same rows."""
     assert npu._drafting, "a drafter"
-    if getattr(npu, "_follows", False):
+    if npu._follows:
         npu._table.see(tokens)
     npu.reset()
     pf = npu.prefill
@@ -299,13 +308,13 @@ def hit(path: str) -> bool:
 
 
 def computing() -> None:
-    """Before computing a missing reference: in the tests' planning process (``artlite.parallel_compile``: it runs
+    """Before computing a missing reference: in the tests' planning process (``artlite.planning``: it runs
     the selected tests to find their designs) stop the test there, as at its first device access; the test run
     computes it."""
-    from artlite import parallel_compile
+    from artlite import planning
 
-    if parallel_compile.planning_active():
-        raise parallel_compile.PlanStop("planning: a reference is computed by the test run")
+    if planning.planning_active():
+        raise planning.PlanStop("planning: a reference is computed by the test run")
 
 
 def other_versions(path: str) -> list[str]:

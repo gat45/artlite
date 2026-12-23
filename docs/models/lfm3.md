@@ -13,6 +13,15 @@ asks (`-rea on`, a request's `chat_template_kwargs.enable_thinking`), and keeps 
 (`--reasoning-preserve`, the template's `preserve_thinking`). Tool calls: the template's Qwen XML calls, deferred tools
 by the template ([artlite-server](../server.md)).
 
+## Speed
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/charts/lfm3-1.7b-dark.svg">
+  <img alt="LFM3 1.7B: decode and prefill speed in tokens/s after a 1k- and a 32k-token prompt, a bar per file, FastFlowLM's under the comparable file" src="../images/charts/lfm3-1.7b.svg">
+</picture>
+
+How it is measured: [Benchmark methodology](../methodology.md).
+
 ## Model files
 
 ```
@@ -111,7 +120,7 @@ pixels at its aspect, between `--image-min-tokens` and `--image-max-tokens` toke
 
 The encoder (`lfm3vl/encoder.py`) runs on the vision overlay (in a separate hardware context): 14 layers over the
 image's 16 x 16 patches, 8 of them a gated depthwise 3 x 3 convolution over the patch grid (a dedicated op on the cores:
-each patch's 8 neighbours read in strips of their 2 x 2 windows, `vision/windows.py`) and 6 attention over all of
+each patch's 8 neighbours read in strips of their 2 x 2 windows, `models/lfm3vl/conv.py`) and 6 attention over all of
 the image's patches (16 query heads sharing 8 key / value heads, a 2-D RoPE), each with a SwiGLU feed-forward; then
 each 2 x 2 window merged into one token by an MLP.
 

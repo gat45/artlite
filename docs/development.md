@@ -27,6 +27,8 @@ artlite-cache [list | clean -n]                  # the build cache: sizes, clean
   `artlite.Device` in a module that `import artlite` loads), or a module the class body rebinds (a dataclass field
   `np: int = 8` before `-> np.ndarray`). ruff refuses a torch import outside `tests/`, and `tests/test_no_torch.py`
   imports every module without it.
+- **Layers** (AGENTS.md): `tests/test_layers.py` reads the imports of `src/` and fails on one against the layers'
+  order, its few exceptions named in it.
 - **Weights**: every load converts them from the model's files on the fly with the native AVX-512 packers
   (`csrc/artlite/tile_pack.cpp`: the GGUF tile formats; `slot_pack.cpp`: the vision and DiT overlays' B slots; both
   on `pack_run.h`'s threads and read-ahead, `memory.h`'s non-temporal stores). Preprocessing them (padding,
@@ -63,6 +65,13 @@ files are in the models dir, and a model a reference computes on (a PARO checkpo
 into a temporary folder only while that reference is computed. An entry no test reads any more stays
 until deleted; a read marks it used, so
 `find tests/refs -mindepth 2 -maxdepth 2 -mtime +30 -exec rm -rf {} +` removes those unused for 30 days.
+
+Production (the apps, the documented tools and the designs they build) decides what a test covers. A test covers a
+design or a path that production runs; code that only tests run lives in `tests/` (CPU references, layout inverses,
+harnesses), and code that nothing runs goes with its tests. A test goes in the same commit as the code it covers. A test
+of a live path is deleted only as an exact repeat, when a kept test covers the same production design and path.
+Production signatures take no parameter for a test alone: a test monkeypatches a module constant or takes the production
+path (the `ablate` switches of the skills' timing method stay).
 
 The C++ runtime's tests (gtest: `tests/csrc/npu_test.cpp` on the NPU, the other files host-only) build in a separate
 tree, with the venv active (`build/` belongs to the editable install):
@@ -121,7 +130,7 @@ How they compile and load: [Design](design.md#kernel-compilation-pipeline); wher
   in the first section that uses it, a later one lists what it shares). `compile_all(ops)` builds many in
   parallel: use it wherever several designs are compiled before anything runs (`parallel_map` for other compile
   work). `ARTLITE_COMPILE_JOBS` bounds the builds and the processes that render at once (the tests' planning,
-  `--dump-designs`, the ledger's apps); `python -m artlite.parallel_compile CMD ...` fills the cache for any command.
+  `--dump-designs`, the ledger's apps); `python -m artlite.precompile CMD ...` fills the cache for any command.
 - Every compile runs `operators/checks.py`: each core's deepest kernel call against its Worker `stack_size`, kernel
   signatures against the design, rounding kernels that do not set the rounding mode, runtime-library arithmetic
   (`ARTLITE_SKIP_CHECKS=1` skips them).
@@ -153,7 +162,7 @@ How they compile and load: [Design](design.md#kernel-compilation-pipeline); wher
   intentionally empty ones `uninitialized`). The host writes only input and scratch buffers: output BOs are never
   flushed, so cached host writes land over the NPU's (garbage in 64-byte runs).
 - The NPU reads DRAM, not the CPU's caches: a host write it reads goes through the caches and a clflush (`flush`), or
-  through `memory::stream_copy` (MOVDIR64B direct stores: the packers', `read_file`'s, and Python's through
+  through `memory::stream_copy` (MOVDIR64B direct stores: the packers', and Python's through
   `_native.stream_copy`; a weight image packed so needs no flush). Non-temporal stores are not
   enough: on Zen 5 one into a line the CPU caches stays in the cache, and lines of a destination get cached while it is
   packed (an item's first line; the prefetchers, most likely), so the NPU read single 64-byte lines of a repacked
@@ -219,11 +228,11 @@ python -m tests.schedule_ledger rank APP                    # a prefill chunk's 
 python -m tests.schedule_ledger measure FILE.cc --fn RE     # one rendered source's functions (a --dump-designs file)
                                                             # beside --variant 'OLD=>NEW' rewrites or --include DIR
 python -m tests.program_memory APP [--row R]                # its cores' program memory: resident code, pages, room
-python -m tests.build_memory                                # aiecc's peak memory against parallel_compile's model
+python -m tests.build_memory                                # aiecc's peak memory against admission.py's model
 python -m tests.skeletons add ORG/REPO/FILE.gguf | ORG/REPO   # a model file's skeleton (tests/skeletons/)
 
 # build everything a script compiles, ARTLITE_COMPILE_JOBS at a time, then run it
-python -m artlite.parallel_compile python script.py
+python -m artlite.precompile python script.py
 ```
 
 `tests/test_app_designs.py` checks each app's ledger: a change to kernel code or a toolchain update refreshes the
@@ -250,9 +259,10 @@ shims' channel stalls (`--shim`). Production code carries none of it.
 
 - Refactoring check: `pytest tests --dump-designs DIR` before and after, then
   `python tests/design_diff.py BEFORE AFTER --asm` (identical MLIR; changed kernel sources compile to the same
-  asm). The apps' full designs are dumped too (`test_app_designs.py`); the slow tests are not. A change of shared
-  kernel code (`kmath/`, `include/kernel_lib.h`) re-renders only the tests it touches: `--affected REGEX --compile` on
-  BEFORE before the change, `--partial --asm` after (`design_diff.py`'s docstring); on the NPU then only the tests of
+  asm). The apps' full designs are dumped too (`test_app_designs.py`); the slow tests are not (`--run-slow`: they
+  are), and the tests marked `npu_subprocess` (the NPU in a subprocess, no design in the test's process) never are. A
+  change of shared kernel code (`kmath/`, `include/kernel_lib.h`) re-renders only the tests it touches: `--affected
+  REGEX --compile` on BEFORE before the change, `--partial --asm` after (`design_diff.py`'s docstring); on the NPU then only the tests of
   the designs whose code changed. A dump renders in `ARTLITE_COMPILE_JOBS` processes (default: one per CPU) of up to a
   few GB each: put DIR on a disk, not a tmpfs, and lower the jobs on a machine with less memory; where available memory
   falls below 4 GB the processes are stopped and the run fails. A process's tests stay listed in `DIR/shards/<k>.txt`
@@ -282,20 +292,19 @@ table is the registry's (`tests/test_settings.py` compares it).
 | `ARTLITE_CACHE_DIR` | the build cache. Read at import. | ~/.cache/artlite |
 | `ARTLITE_CACHE_GC` | the build cache's automatic cleaning, after a process that built something, once a day: `auto` (`superseded=1d,unused=30d,pack=1d`), `off`, or rules that replace some of these (`superseded=4h,pack=off,size=30G`; also `legacy`, `interval`); `artlite-cache clean` applies them too. | auto |
 | `ARTLITE_BACKEND` | the NPU backend: `xdna` (the amdxdna driver) or `xrt` (XRT). Read at import. | the platform's own (xdna on Linux, xrt on Windows) |
-| `ARTLITE_COMPILE_JOBS` | concurrent design builds and rendering processes (1: serial; unset: each build waits until the free memory holds its estimate, `parallel_compile.build_memory`, and its aiecc gets the core compiles that fit); either way the core compiles and render processes of every Artlite process share the machine's CPUs (`parallel_compile.cpus`), so processes run side by side don't multiply them. | auto: the CPU count, as many as the free memory holds |
+| `ARTLITE_COMPILE_JOBS` | concurrent design builds and rendering processes (1: serial; unset: each build waits until the free memory holds its estimate, `admission.build_memory`, and its aiecc gets the core compiles that fit); either way the core compiles and render processes of every Artlite process share the machine's CPUs, `admission.cpus`. | auto: the CPU count, as many as the free memory holds |
 | `ARTLITE_IGNORE_CACHE` | rebuild every design instead of loading it from the cache. | off; `1` turns it on |
 | `ARTLITE_LOG_COMMANDS` | print every Peano and aiecc command line. | off; `1` turns it on |
 | `ARTLITE_GENERATE_ASM` | also write each built kernel's assembly (`kernel.cc.s` in its cache directory). | off; `1` turns it on |
 | `ARTLITE_MEASURE_II` | print the per-loop schedule report of every kernel compiled (measure-ii skill). | off; `1` turns it on |
 | `ARTLITE_SKIP_CHECKS` | skip the build-time design checks (stack depth, kernel signatures, rounding mode). | off; `1` turns it on |
 | `ARTLITE_DEBUG_CLANG` | an assertions build of llvm-aie's `clang++`, for `variant_search`'s post-pipeliner traces. | llvm-aie's build directory next to the checkout |
-| `ARTLITE_PLANNING` | a planning process: `compile()` hands its spec to the precompiler instead of building (set by `python -m artlite.parallel_compile`). | off; `1` turns it on |
+| `ARTLITE_PLANNING` | a planning process: `compile()` hands its spec to the precompiler instead of building (set by `python -m artlite.precompile`). | off; `1` turns it on |
 | `ARTLITE_PLAN_SINK` | `<key>:<address>` of the precompiler's listener that planning processes send to (set with `ARTLITE_PLANNING`). | none |
+| `ARTLITE_PLAN_PARENT` | the pid of the process that started this planning process, which ends when that process has (set with `ARTLITE_PLANNING`; each planning process sets its own for its subprocesses). | none |
 | `ARTLITE_VERIFY_TXN` | check every host-built transaction where it is built or loaded (`txn.verify`: AxQoS 0, valid BDs, token controllers, the shim channels' queues; the tests turn it on). | off; `1` turns it on |
-| `ARTLITE_PM_PACKETS` | a library configuration's tile writes go as control packets where that is cheaper (off: all in the transaction, and no configuration without the array reset). | on; `0` turns it off |
 | `ARTLITE_PAGE_CHECK` | the decode overlays' main and helper cores check each call of a code page's entry: a call of an entry the loaded page lacks is skipped and recorded, and the host raises after the dispatch (`paging.traps`; Linux driver only), instead of a jump to address 0 that hangs the NPU. | off; `1` turns it on |
 | `ARTLITE_HANG_DUMP` | a dispatch still running after this many ms of its wait has every tile's state read (DMA channels, locks, BD locks; a core's status, PC, SP and LR; ~0.15 s of register reads beside the running dispatch, cut short when it ends; Linux): the DispatchError of a hang reports it (`artlite.coredump`; 0: never). With the driver's auto coredump on (`sudo scripts/npu-coredump on`) the error carries the whole array's memory instead. Read at import. | 1000 |
-| `ARTLITE_PDI_RESET` | every library configuration with the array reset (none without it after another of the same piece). | off; `1` turns it on |
 | `ARTLITE_PACE` | the prefill GEMMs' pace levels: `auto` (calibrated per machine and cached), `off`, `recalibrate`, or levels (`gu=3,qkv=2`, or one level for every class). | auto |
 | `ARTLITE_LM_SCREEN` | a Q6_K LM head is screened: the NPU reads its high plane (39% of its bytes; F16 / BF16 heads: a Q4_0 plane, 28%; a Q8_0 head where a model asks: its high plane, 53%), the host computes the logits that matter exactly (`decode.screen`; off: the NPU reads the whole head). | on; `0` turns it off |
 | `ARTLITE_DIRECT_IO` | an expert pool's experts (`--moe-slots`) read from the model file past the system's file cache: `auto` (where the file's experts exceed 1.2 times the available memory, llama.cpp's rule; a decode step's misses only where the experts that no slot holds exceed it too), `1` (always), `0` (never: through the file's mapping). | auto |
@@ -322,21 +331,7 @@ only the tests' CPU references load, sleep instead of spinning ~1.2 CPUs while t
 ## Skills
 
 [`.claude/skills/`](../.claude/skills/) holds the AIE2P knowledge Artlite's coding agents work from, in plain
-Markdown that people can read too:
-
-| skill | |
-|---|---|
-| [aie2p-coding](../.claude/skills/aie2p-coding/SKILL.md) | AIE2P facts and limits for writing kernels and designs: tiles, memory, vector and MMUL shapes, DMA, toolchain traps |
-| [aie-kernel-loops](../.claude/skills/aie-kernel-loops/SKILL.md) | writing kernel loops that pipeline: the source rules, a loop's bound, the pipeliners, loop hints, compiler feedback |
-| [npu-overlay](../.claude/skills/npu-overlay/SKILL.md) | host-built transactions and new overlay ops: checks before the first run, push order, fences, BD reuse, the op of a hung dispatch |
-| [npu-debugging](../.claude/skills/npu-debugging/SKILL.md) | a hang or wrong output on the NPU: what is safe to read, the hang report, the ladder down to a core's instruction, miscompile signatures, debug builds |
-| [aie-kernel-perf-optimization](../.claude/skills/aie-kernel-perf-optimization/SKILL.md) | making operators and designs fast: where the time goes, proven restructurings, bank conflicts, data movement, program memory, numerics, rejected ideas |
-| [measure-ii](../.claude/skills/measure-ii/SKILL.md) | `artlite.measure_ii` and `artlite.variant_search` |
-| [profiling](../.claude/skills/profiling/SKILL.md) | hardware counters and event traces on the NPU, the overlays' timeline |
-| [npu-prefill](../.claude/skills/npu-prefill/SKILL.md) | a model's prefill on top of its decode overlay |
-| [iron-porting](../.claude/skills/iron-porting/SKILL.md) | porting an IRON operator to an Artlite operator |
-| [artlite-bench](../.claude/skills/artlite-bench/SKILL.md) | measuring a model for the README's charts |
-| [update-deps](../.claude/skills/update-deps/SKILL.md) | upgrading the pinned mlir-aie and Peano wheels |
+Markdown that people can read too; each skill's description says when to load it.
 
 ## References
 

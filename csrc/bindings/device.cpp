@@ -20,7 +20,6 @@
 
 #include "artlite/error.h"
 #include "artlite/executable.h"
-#include "artlite/file_io.h"
 #include "artlite/shim.h"
 #include "artlite/turn.h"
 #include "bindings/bindings.h"
@@ -43,7 +42,6 @@ void bind_device(nb::module_& m) {
       "set_user_bo_bytes", [](size_t nbytes) { user_bo_bytes = nbytes; }, "nbytes"_a,
       "Device.alloc_host_buffer's buffers from this size on are user BOs (2 MB pages; 2 MB by default), smaller ones "
       "the driver's (4 KB pages): artlite-probe --diagnose measures both.");
-  m.def("user_bo_bytes", [] { return size_t(user_bo_bytes); }, "set_user_bo_bytes' size.");
   m.def(
       "large_pages",
       []() -> std::optional<IntDict> {
@@ -118,17 +116,6 @@ void bind_device(nb::module_& m) {
             std::memcpy(static_cast<uint8_t*>(self.map()) + offset, data.data(), nbytes);
           },
           "data"_a, "offset"_a = 0)
-      .def(
-          "read_file",
-          [](shim_xdna::bo& self, const std::string& path, size_t offset, uint64_t file_offset,
-             int64_t nbytes) {
-            if (nbytes < 0) nbytes = static_cast<int64_t>(artlite::file_size(path)) - static_cast<int64_t>(file_offset);
-            nb::gil_scoped_release release;
-            artlite::read_file(self, offset, path, file_offset, static_cast<size_t>(nbytes));
-          },
-          "path"_a, "offset"_a = 0, "file_offset"_a = 0, "nbytes"_a = -1,
-          "Copy nbytes (default: the rest) of a file from file_offset into the buffer at offset: "
-          "parallel reads, direct stores into DRAM (no sync needed before the device reads it).")
       .def("sync_to_device",
            [](shim_xdna::bo& self) { self.sync(shim_xdna::direction::host2device); })
       .def("sync_from_device",
@@ -213,7 +200,7 @@ void bind_device(nb::module_& m) {
       .def(
           "entry",
           [](const artlite::Executable& self) -> const artlite::KernelEntry& {
-            return self.entry(0);
+            return self.entry();
           },
           nb::rv_policy::reference_internal);
 
@@ -278,25 +265,25 @@ void bind_device(nb::module_& m) {
             return self.alloc_bo(size, static_cast<uint32_t>(XRT_BO_FLAGS_CACHEABLE));
           },
           "size"_a, nb::keep_alive<0, 1>())
-      // create_context from Executable (uses first entry)
+      // create_context from Executable
       // Each context uses a host resident 64 MB buffer which is memory mapped into
       // the ERT instance created to service the workload. The ctrlcode used by the
       // workload is copied into this special memory.
       .def(
           "create_context",
           [](shim_xdna::device& self, const artlite::Executable& exe) {
-            auto& e = exe.entry(0);
-            return self.create_hw_context(e.pdi, e.name);
+            auto& e = exe.entry();
+            return self.create_hw_context(e.pdi);
           },
           "exe"_a, nb::keep_alive<0, 1>())
-      // create_context from raw PDI + kernel name
+      // create_context from raw PDI
       .def(
           "create_context",
-          [](shim_xdna::device& self, Array<const uint8_t> pdi, std::string_view kernel_name) {
+          [](shim_xdna::device& self, Array<const uint8_t> pdi) {
             std::span<const uint8_t> sp(pdi.data(), pdi.shape(0));
-            return self.create_hw_context(sp, kernel_name);
+            return self.create_hw_context(sp);
           },
-          "pdi"_a, "kernel_name"_a, nb::keep_alive<0, 1>())
+          "pdi"_a, nb::keep_alive<0, 1>())
       .def(
           "clocks",
           [](const shim_xdna::device& self) {
@@ -319,9 +306,6 @@ void bind_device(nb::module_& m) {
           "The driver's GET_INFO answer for param (DRM_AMDXDNA_QUERY_*) in a buffer of query's size that starts as "
           "query (the input of queries that take one: telemetry's type), cut to the size the driver reports "
           "(artlite-probe --diagnose: sensors, firmware telemetry). NotImplementedError on XRT.")
-      .def("auto_coredump", &shim_xdna::device::auto_coredump,
-           "Whether the driver keeps the dump of a context its hang detection stops (scripts/npu-coredump; False on "
-           "a driver without it).")
       .def("power_mode", &shim_xdna::device::power_mode,
            "The NPU's power mode: 0 default, 1 low, 2 medium, 3 high, 4 turbo (-1 on XRT: xrt-smi reports it).")
       .def("heap_free", &shim_xdna::device::heap_free,
@@ -334,20 +318,7 @@ void bind_device(nb::module_& m) {
            "maximum.")
       .def("busy_ns", &shim_xdna::device::busy_ns,
            "Device busy time of this Device's commands so far (fdinfo drm-engine, mailbox send to "
-           "response). Reads a /proc file: keep it out of timed regions.")
-      .def(
-          "last_async_error",
-          [](const shim_xdna::device& self) -> std::optional<IntDict> {
-            auto e = self.last_async_error();
-            if (!e) return std::nullopt;
-            IntDict d;
-            d["err_code"] = e->err_code;
-            d["ts_us"] = e->ts_us;
-            d["ex_err_code"] = e->ex_err_code;
-            return d;
-          },
-          "The most recent asynchronous AIE error (device-wide), or None. A firmware query: only "
-          "after a clean failure, never while a job may be hung.");
+           "response). Reads a /proc file: keep it out of timed regions.");
 }
 
 }  // namespace artlite::bindings

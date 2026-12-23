@@ -1,8 +1,9 @@
 """artlite-server's command line: the option table (``arg_parser``: llama-server's options where it has an
 equivalent; each also reads ``ARTLITE_ARG_<NAME>``, the long option's name in upper case, dashes as underscores:
-``ARTLITE_ARG_CTX_SIZE``, which the command line overrides), the sets of options that belong to the router or to one
-model's server, and what the options turn into (the KV cache's size, the API keys, the web UI). Shared by ``main`` (one
-model's server), ``router`` (router mode) and ``catalog`` (a model's options as presets and arguments)."""
+``ARTLITE_ARG_CTX_SIZE``, which the command line overrides), the sets of options that belong to the router, to one
+model's server or to an image model's, and what the options turn into (the KV cache's size, the API keys, the web UI).
+Shared by ``main`` (one model's server), ``router`` (router mode) and ``catalog`` (a model's options as presets and
+arguments)."""
 
 import argparse
 import json
@@ -15,6 +16,8 @@ from artlite import settings
 from artlite.model_config import MODELS_DIR, model_path
 
 from .. import structured
+from ..benchmark import environment
+from ..image_options import add_load_options
 from ..readouts import POOLING
 from ..spec_options import add_spec_options
 from . import ui
@@ -27,19 +30,24 @@ ROUTER = frozenset({"host", "port", "api_key", "api_key_file", "cors_origins", "
                     "models_dir", "models_preset", "models_max", "models_autoload"})
 MODELS = frozenset({"models_dir", "models_preset", "models_max", "models_autoload"})  # (router mode's)
 # one model's (in router mode: the router's, a preset's), of them its files (``FILES``: a preset's found as ``model``)
-MODEL = frozenset({"model", "alias", "mmproj", "spec_draft_model"})
-FILES = frozenset({"mmproj", "spec_draft_model"})
+MODEL = frozenset({"model", "alias", "mmproj", "spec_draft_model", "text_encoder", "lora"})
+FILES = frozenset({"mmproj", "spec_draft_model", "text_encoder", "lora"})
+# the options of an image model's server (a diffusers directory as -m): the others are a chat model's
+IMAGE = frozenset({"model", "alias", "host", "port", "api_key", "api_key_file", "cors_origins", "no_ui", "timeout",
+                   "log_file", "verbose", "seed", "text_encoder", "lora"})
+IMAGE_ONLY = frozenset({"text_encoder", "lora"})  # (of them the ones no chat model's server has)
 
 
 def arg_parser(*, env: bool = True) -> argparse.ArgumentParser:
     """The options; ``env``: their defaults from ``ARTLITE_ARG_<NAME>`` (``with_env``)."""
     p = argparse.ArgumentParser(prog="artlite-server", description="An OpenAI-compatible server and web chat for GGUF "
                                 "models on the NPU (llama-server's API and options where they apply): of one model "
-                                "(-m), or of the models of a directory (router mode, without -m)")
+                                "(-m), or of the models of a directory (router mode, without -m); or an image server "
+                                "(-m with a diffusers directory: MOSS-Image, Stable Diffusion 1.5)")
     p.add_argument("-m", "--model", type=model_path,
-                   help=f"GGUF file; a relative path is also looked up in the models directory ({MODELS_DIR}, "
-                        f"ARTLITE_MODELS_DIR); without: router mode")
-    p.add_argument("-a", "--alias", help="the model's id in the API (default: the file name)")
+                   help=f"GGUF file or an image pipeline's diffusers directory; a relative path is also looked up in "
+                        f"the models directory ({MODELS_DIR}, ARTLITE_MODELS_DIR); without: router mode")
+    p.add_argument("-a", "--alias", help="the model's id in the API (default: the file's or directory's name)")
     net = p.add_argument_group("server")
     net.add_argument("--host", default="127.0.0.1", help="address to listen on (default: 127.0.0.1)")
     net.add_argument("--port", type=int, default=8080, help="port to listen on (default: 8080)")
@@ -57,7 +65,7 @@ def arg_parser(*, env: bool = True) -> argparse.ArgumentParser:
                      help="the /slots endpoint (default: on)")
     models = p.add_argument_group("router mode (without -m)")
     models.add_argument("--models-dir", default=MODELS_DIR,
-                        help=f"serve the GGUF models of this directory (default: {MODELS_DIR}, ARTLITE_MODELS_DIR)")
+                        help=f"serve the models of this directory (default: {MODELS_DIR}, ARTLITE_MODELS_DIR)")
     models.add_argument("--models-preset", help="an INI file of models' options and more models (llama-server's "
                                                 "format: [*] for all, [<model id>] for one)")
     models.add_argument("--models-max", type=int, default=1,
@@ -104,7 +112,8 @@ def arg_parser(*, env: bool = True) -> argparse.ArgumentParser:
                                                             "--repeat-last-n tokens (default: the model's, 0)")
     gen.add_argument("--frequency-penalty", type=float, help="subtract this times their count from the logits of the "
                      "last --repeat-last-n tokens (default: the model's, 0)")
-    gen.add_argument("-s", "--seed", type=int, default=-1, help="sampling seed (default: -1, random per request)")
+    gen.add_argument("-s", "--seed", type=int, default=-1,
+                     help="sampling seed, or an image model's noise seed (default: -1, random per request)")
     gen.add_argument("-rea", "--reasoning", choices=("on", "off", "auto"), default="off",
                      help="let a model with a thinking mode think first (auto: when it has one; default: off); a "
                           "request's chat_template_kwargs.enable_thinking overrides it")
@@ -145,6 +154,9 @@ def arg_parser(*, env: bool = True) -> argparse.ArgumentParser:
                      help="an image's tokens at least (Qwen3-VL's, LFM3-VL's mmproj; default 8 and 64, llama.cpp's)")
     vis.add_argument("--image-max-tokens", type=int,
                      help="an image's tokens at most (Qwen3-VL's, LFM3-VL's, Inkling 2's mmproj; default 4096, llama.cpp's)")
+    img = p.add_argument_group("image models (-m: a diffusers directory; MOSS-Image, Stable Diffusion 1.5): they also "
+                               "take the address, API key, CORS, timeout and logging options, -a and -s, no others")
+    add_load_options(img)
     emb = p.add_argument_group("embeddings and rerank")
     emb.add_argument("--embedding", "--embeddings", action="store_true",
                      help="the embedding routes (/v1/embeddings, /embeddings), as llama-server's: --pooling's, else the "
@@ -225,8 +237,6 @@ def parse_cors(origins: str) -> list[str]:
 
 
 def build_info() -> str:
-    from ..bench import environment
-
     env = environment()
     return f"Artlite b{env['build_number']}-{env['build_commit']}"
 

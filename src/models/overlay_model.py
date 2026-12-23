@@ -8,20 +8,23 @@ import copy
 import dataclasses
 import functools
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, ClassVar, TypeVar
 
 import numpy as np
 
 from artlite import parallel_compile
+from artlite.decode.head import HeadTable
 from artlite.decode.model import HostRecords, nbytes_of
 from artlite.decode.screen import Screened, ScreenedRow
+from artlite.gguf_model import GGUFFile
 
 from .lanes import Request, Rounds, alone, kept
 from .npu_model import Checkpoint, NpuModel
-from .sampling import Penalties, top_logits
+from .sampling import Mask, Penalties, Probs, Sampling, top_logits
 from .sequence import Sequence as Tokens
+from .sequence import embedding_rows, token_ids
 from .speculative import SpeculativeMixin
 
 R = TypeVar("R")
@@ -50,9 +53,10 @@ class OverlayModel(SpeculativeMixin, NpuModel):
     ``steps`` runs up to ``step_slots`` tokens per dispatch; ``prompt`` runs a prompt's tokens in prefill chunks
     where one can start (a whole cache group: the prefill's ``plan``), as decode steps before them and after, each
     chunk's inputs prepared on a worker thread while the previous chunk runs; ``forward`` is a prompt with its last
-    token's logits (a decode step's, or of a chunk's last token: ``_chunk_logits``). A model supplies a step's inputs
-    (``_step_inputs``: the overlay step's arguments before the position), a chunk's (``_chunk_inputs``: the prefill
-    run's), the logits of a chunk's last token and the soft cap of its final logits (``softcap``).
+    token's logits (a decode step's, or of a chunk's last token: ``_chunk_logits``). A step's inputs (``_step_inputs``:
+    the overlay step's arguments before the position) and a chunk's (``_chunk_inputs``: the prefill run's) are the
+    tokens' embedding rows (``_embed``) where a model takes nothing else; it supplies its file (``gguf``) and the soft
+    cap of its final logits (``softcap``).
 
     ``generate`` (``SpeculativeMixin``) runs a generation in rounds of a step of the sampled token and its drafts.
 
@@ -68,6 +72,7 @@ class OverlayModel(SpeculativeMixin, NpuModel):
     lane's calls raise ``lanes.DeviceFailed`` until its ``recover``."""
 
     overlay: Any
+    gguf: GGUFFile
     _w_out: np.ndarray | None  # the output norm's weights (hidden,) fp32 (a readout's norm: ``outputs``; None: no norm)
     slot = 0  # the slot of the last token whose logits a dispatch returned (a step's last; 0 after a chunk's)
     softcap = 0.0  # the model's logits of the overlay's l: softcap tanh(l / softcap) (0: l)
@@ -78,6 +83,8 @@ class OverlayModel(SpeculativeMixin, NpuModel):
     # Spark-X with two lanes and a block every round, where the two are about equal (1.0 - 1.2): -1.5% (1.7B) to +7%
     # (4B) against no block; with four lanes (0.3 - 0.5): -30%. None: a drafter whose cost follows its drafts
     BLOCK_MARGIN: ClassVar[float | None] = None
+    _follows = False  # (a drafter's records follow the model's steps: a model with one overrides it)
+    _table: HeadTable  # (the drafter's head, where ``_follows``)
     _lanes: "tuple[OverlayModel, ...] | None" = None  # (``lanes``; None: the model alone)
     _rounds: Rounds | None = None  # several lanes: what joins their rounds and gives one the device (``lanes.Rounds``)
     _round: Request | None = None  # (the lane's last round, where it asked ``_rounds`` for it: ``_overhead``)
@@ -265,19 +272,40 @@ class OverlayModel(SpeculativeMixin, NpuModel):
         """The most tokens a step takes: the overlay's slots (fewer where the model's steps are narrower)."""
         return self.overlay.SLOTS
 
+    @property
+    def capacity(self) -> int:
+        """The positions the KV caches hold."""
+        return self.overlay.max_positions
+
+    def _kv_phrase(self, what: str = "KV cache") -> str:
+        """The KV caches' size in ``describe``, of one sequence or of each."""
+        kv = f"{self.overlay.sizes['KV'] / 1e6:.0f} MB of {what}"
+        n = self.overlay.sequences
+        return kv if n == 1 else f"{n} sequences of {kv} each"
+
+    def describe(self) -> str:
+        ov = self.overlay
+        return (f"{ov.image.streamed_bytes() / 1e9:.2f} GB of weights, {self._kv_phrase()} "
+                f"({self.capacity} positions, K {'hi + lo' if ov.kp == 2 else 'single'})")
+
+    def _embed(self, tokens: list[int] | Tokens) -> np.ndarray:
+        """The tokens' embedding rows (n, hidden) fp32 (``sequence.embedding_rows``)."""
+        return embedding_rows(self.gguf, tokens, self.cfg.hidden_size)
+
     def _step_inputs(self, tokens: list[int]) -> tuple:
         """The overlay step's arguments before the position for the tokens (their embeddings, ...)."""
-        raise NotImplementedError
+        return (self._embed(tokens),)
 
     def _chunk_inputs(self, tokens: list[int], *, first: bool) -> tuple:
         """The prefill run's arguments before the position for a chunk's tokens (``first``: the prompt's first chunk,
         whose inputs nothing prepared ahead)."""
-        raise NotImplementedError
+        return (self._embed(tokens),)
 
     def _chunk_logits(self, token: int, n: int) -> np.ndarray:
         """The overlay's logits (vocab,) of the last chunk's last token (``token``, the chunk's n-th; positions up to
-        it cached), in the dispatches of ``_dispatch``."""
-        raise NotImplementedError
+        it cached), in the dispatches of ``_dispatch``: the LM head alone on the chunk's last output row."""
+        x = self.prefill.hidden(n - 1)
+        return self._dispatch(lambda: self.overlay.logits_of(x))
 
     def _dispatch(self, run: Callable[[], R]) -> R:
         """A dispatch (``run``), timed and counted."""
@@ -342,6 +370,17 @@ class OverlayModel(SpeculativeMixin, NpuModel):
         if r is None:
             return super()._overhead(wall)
         return wall - r.seconds if r.parts == 1 else None
+
+    def generate(self, logits: np.ndarray, max_tokens: int, sampling: Sampling, prompt: Sequence[int] = (),
+                 mask: Mask | None = None, probs: Probs | None = None, *, drafts: int | None = None) -> Iterator[int]:
+        """(a drafter's head table follows the prompt and each token: ``HeadTable.see``)"""
+        see = self._table.see if self._follows else None
+        if see is not None:
+            see(token_ids(prompt))
+        for token in super().generate(logits, max_tokens, sampling, prompt, mask, probs, drafts=drafts):
+            if see is not None:
+                see((token,))
+            yield token
 
     def _generating(self) -> None:
         """NotImplementedError for a readout model (``generates``)."""

@@ -1,8 +1,22 @@
 # Spark-X on the NPU
 
 XHToken's Spark-X2.6 4B and 1.7B (and Spark-X2.5, the same architecture: GGUF `spark2_5`) from a GGUF file, with their
-DSpark drafters. The architecture, the tokenizer and the chat template come from the file's metadata. Running it:
-[artlite-cli](../cli.md), [artlite-server](../server.md); default sampling: the file's (temperature 1, top-p 0.95).
+DSpark drafters. Running it: [artlite-cli](../cli.md), [artlite-server](../server.md); default sampling: the file's
+(temperature 1, top-p 0.95).
+
+## Speed
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/charts/spark-x2.6-4b-dark.svg">
+  <img alt="Spark-X2.6 4B: decode and prefill speed in tokens/s after a 1k- and a 32k-token prompt, a bar per file and drafter" src="../images/charts/spark-x2.6-4b.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/charts/spark-x2.6-1.7b-dark.svg">
+  <img alt="Spark-X2.6 1.7B: decode and prefill speed in tokens/s after a 1k- and a 32k-token prompt, a bar per file and drafter" src="../images/charts/spark-x2.6-1.7b.svg">
+</picture>
+
+How it is measured: [Benchmark methodology](../methodology.md).
 
 ## Model files
 
@@ -44,7 +58,7 @@ decode overlay of 8 token slots (`artlite.decode`) with the head_dim-256 attenti
   weights as BFP16 tiles in a separate buffer, its head the first 64K rows (and 512 rows of the conversation's own
   tokens) of each column of the model's LM head, read in place. One dispatch a round takes the rows the model's last
   step kept (their layers' inputs read in place from the model's buffers) into the drafter's caches and runs the block
-  of 7 rows that guesses the next 7 tokens; the host walks the block's Markov chain (`src/models/dspark.py`). One
+  of 7 rows that guesses the next 7 tokens; the host walks the block's Markov chain (`src/models/spark/markov.py`). One
   model step of 8 slots verifies the token and the 7 drafts; a draft is kept only where the model's own choice at its
   position is that draft, so greedy text is the same with and without the drafter. A prompt's chunks write the
   drafter's rows of its last window too.

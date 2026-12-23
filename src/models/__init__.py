@@ -1,29 +1,19 @@
 """Artlite's models: a package per GGUF architecture (the model on the NPU and its host side: tokenizer, chat
 template, the inputs the host computes) or diffusers pipeline, what they share (``model``, ``npu_model``,
 ``overlay_model``, ``speculative``, ``sampling``, ``templating``, ...) and the command lines (``cli``: ``artlite-cli``;
-``bench``: ``artlite-bench``; ``server``: ``artlite-server``, an OpenAI-compatible server with a web chat).
+``bench``: ``artlite-bench``; ``server``: ``artlite-server``, an OpenAI-compatible server with a web chat, or an
+image pipeline's server).
 
 ``open_model`` reads a GGUF file's architecture from its metadata (``general.architecture``; a Hugging Face checkpoint
 directory: the GGUF architecture it opens as, ``artlite.hf_model``) and opens it with the ``Model`` of its package;
-``pipeline_class`` is the pipeline class of a diffusers directory (its ``model_index.json``), which opens it.
-A pipeline reads its configurations when it opens and its networks at ``load()`` (or its first run); its
+``pipeline_class`` is the pipeline class of a diffusers directory (its ``model_index.json``), which ``open_pipeline``
+opens. A pipeline reads its configurations when it opens and its networks at ``load()`` (or its first run); its
 ``check_request(**options)`` refuses a request that ``txt2img(prompt, **options)`` would refuse before anything
-loads, and ``txt2img`` returns a ``Txt2Img``:
+runs, ``txt2img`` returns a ``Txt2Img``, and ``samplers`` names its samplers. ``check_options`` checks a command's or
+a request's options against both.
 
-| architecture / pipeline | package | models |
-|---|---|---|
-| ``llama`` | ``llama`` | Llama 3.2 1B / 3B, Llama 3.1 8B |
-| ``qwen3``, ``vllm-decision2`` | ``llama`` | Qwen3 0.6B, Qwen3-Embedding, Qwen3-Reranker; Decision-2.0-Kai (Qwen3 and a decision head) |
-| ``gemma4`` | ``gemma4`` | Gemma 4 E4B |
-| ``qwen35`` | ``qwen35`` | Qwen3.5 / Qwen3.6 / Qwen3.8 (Gated DeltaNet and full-attention layers; images: their Qwen3-VL mmproj), MiniCPM-V 4.7 (images: its mmproj) |
-| ``lfm3`` | ``lfm`` | LFM3-1.7B (short-convolution, sliding-window and full-attention layers), LFM3-VL-2B (images: its mmproj), d1-2B |
-| ``qwen35moe`` | ``qwen35`` | Qwen3.6-35B-A3B (the same layers, a mixture of experts as the FFN; images: its mmproj) |
-| ``spark2_5`` | ``spark`` | Spark-X2.5 / X2.6 4B, 1.7B (sliding-window and full attention, head_dim 256) |
-| ``flint`` | ``flint`` | Recursive's Flint (40B: 256 experts of which 6 per token; sliding-window and full attention with sinks) |
-| ``inkling2_loop``, ``inkling2`` | ``inkling2`` | Thinking Machines' Inkling 2 Mini (26B: 128 experts of which 8 per token, 12 of 24 layers looped 3 times; decode on the NPU, prompts in prefill chunks, its DSpark drafter) |
-| ``moss`` | ``moss`` | MOSS-Transcribe-Diarize 0.9B (a Qwen3-0.6B language model on Llama's path behind a Whisper encoder on the vision overlay: recordings in prompts, transcripts with times and speakers) |
-| ``StableDiffusionPipeline`` | ``sd15`` | Stable Diffusion 1.5, text to image (the UNet and the VAE decoder on the NPU) |
-| ``MOSSImagePipeline`` | ``moss_image`` | MOSS-Image SFT / Base, text to image (the text encoder, the DiT and the VAE decoder on the NPU) |
+Which architecture opens which package: ``ARCHITECTURES`` and ``PIPELINES`` below; the tested files:
+``docs/models/README.md``.
 """
 
 from __future__ import annotations
@@ -32,6 +22,7 @@ import importlib
 import inspect
 import json
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -127,6 +118,29 @@ def pipeline_class(path: str) -> type[StableDiffusion | MossImage]:
         raise NotImplementedError(f"{path}: pipeline {name!r} is not supported (supported: {', '.join(PIPELINES)})")
     module, cls = PIPELINES[name]
     return getattr(importlib.import_module(module), cls)
+
+
+def open_pipeline(path: str, *, text_encoder: str | None = None,
+                  lora: str | None = None) -> StableDiffusion | MossImage:
+    """The pipeline of a diffusers directory (``pipeline_class``), with ``text_encoder`` as its text encoder's file
+    (``--text-encoder``) and ``lora``'s files merged into its denoiser (``--lora``; ValueError: the pipeline takes no
+    such option)."""
+    cls = pipeline_class(path)
+    load = {k: v for k, v in (("text_encoder", text_encoder), ("lora", lora)) if v}
+    if unknown := load.keys() - inspect.signature(cls).parameters.keys():
+        raise ValueError(f"{cls.name} has no option {', '.join('--' + k.replace('_', '-') for k in sorted(unknown))}")
+    return cls(path, **load)
+
+
+def check_options(pipe: StableDiffusion | MossImage, options: Mapping[str, Any], *,
+                  names: Mapping[str, str] | None = None) -> None:
+    """ValueError for what ``pipe.txt2img(prompt, **options)`` would refuse before anything runs: an option it does
+    not take (``names``: how the caller spells it) and what ``check_request`` refuses."""
+    takes = inspect.signature(pipe.txt2img).parameters
+    if unknown := [(names or {}).get(name, name) for name in options if name not in takes]:
+        raise ValueError(f"{pipe.name} has no option {', '.join(unknown)}")
+    checks = inspect.signature(pipe.check_request).parameters
+    pipe.check_request(**{name: value for name, value in options.items() if name in checks})
 
 
 @dataclass

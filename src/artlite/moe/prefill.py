@@ -31,6 +31,7 @@ from ..operators.design import COLS
 from ..prefill import gemm as PG
 from ..prefill.chunks import CHUNK_T, SUB_T
 from ..prefill.norm import PrefillNormOperator
+from ..prefill.row_group import row_group_gemm
 from . import gemm as MG
 from . import plan as MP
 from .expert_gemm import CHUNK, N_GROUPS, N_ITEMS, N_PARAM, ExpertGemmOperator, M
@@ -90,10 +91,12 @@ class MoEPrefill:
         item each over the whole chunk (their token chunks a scratchpad parameter: ``params``)."""
         mi = self.img.region(L, "moe_in")
         whole = T >= self.sub
-        return SimpleNamespace(router=MG.router(self.img, mi, T, ops=self._gemms, whole=whole),
-                               sgu=MG.shared_gate_up(self.img, mi, T, width=self.Fs, ops=self._gemms, whole=whole),
-                               sdown=MG.row_group_gemm(self.img.region(L, "sdown"), T, pitch=self.pitch,
-                                                       row=ds_row(self.H, self.pitch), ops=self._gemms, whole=whole))
+        return SimpleNamespace(router=MG.router(mi, T, ops=self._gemms, whole=whole),
+                               sgu=MG.shared_gate_up(mi, T, width=self.Fs, ops=self._gemms, whole=whole),
+                               sdown=row_group_gemm(self.img.region(L, "sdown"), T, pitch=self.pitch,
+                                                    row=ds_row(self.pitch), ops=self._gemms,
+                                                    mc_param=MG.CHUNK_PARAM if whole else "",
+                                                    mc_unit=MG.CHUNK_UNIT if whole else 0))
 
     def params(self, T: int) -> dict[str, int]:
         """The scratchpad parameters of a chunk of T tokens: the whole-chunk GEMMs' token chunks (``gemms``; the
@@ -112,7 +115,7 @@ class MoEPrefill:
         x = {"XR": self.paro} if self.paro else {"PXM": 2 * self.H * 9 // 8}  # (the A, the rows)
         if self.plain:
             x["PXR"] = 2 * self.H
-        return x | {"LG": 2 * g.router.op.N, "HS": self.Fs * 9 // 8, "DS": 2 * ds_row(self.H, self.pitch),
+        return x | {"LG": 2 * g.router.op.N, "HS": self.Fs * 9 // 8, "DS": 2 * ds_row(self.pitch),
                     "DL": 2 * self.H}
 
     def fixed(self) -> dict[str, int]:

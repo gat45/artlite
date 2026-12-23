@@ -1,6 +1,6 @@
 ---
 name: npu-debugging
-description: Find why an NPU dispatch hangs (TDR, DispatchError TIMEOUT state 8) or returns wrong output in Artlite, from the error's notes down to a core's instruction. Load it when a dispatch hangs or times out, a core seems stuck or runs stale code, output is wrong, stale or changes between runs, dmesg shows amdxdna errors, and before writing a debug build, a probe transaction or a cut dispatch. Covers what is safe to read on the NPU, the hang report (artlite.coredump - every core's status, PC, stack and code page, every DMA channel's lock wait, from registers or the driver's auto coredump), reading it, the ladder from the transaction operation to the core's code, miscompile signatures (stack-pointer drift, the indirect tail-call clobber), localizing wrong output, and the traps of debug builds and probes.
+description: Find why an NPU dispatch hangs (TDR, DispatchError TIMEOUT state 8) or returns wrong, stale or varying output, down to a core's instruction. Load on a hang, a stuck core or amdxdna errors in dmesg, and before writing a debug build, a probe transaction or a cut dispatch.
 ---
 
 # Debugging hangs and wrong output on the NPU
@@ -11,8 +11,17 @@ of a dispatch), **aie2p-coding** (section 9: toolchain traps and miscompiles, se
 
 ## 1. Safety
 
-- Never kill a process that holds an NPU context, and never write a nonzero shim BD AxQoS (AGENTS.md).
-- `smu cmd 4 failed` or `Access power failed` in dmesg: the firmware is dead. Stop NPU work; only a reboot recovers.
+- Never write a nonzero shim BD AxQoS (AGENTS.md).
+- `smu cmd 4 failed` or `Access power failed` in dmesg: the firmware is dead. Stop NPU work; only a reboot recovers (a
+  driver reload or a PCI remove and rescan reruns the probe, whose first SMU command, the NPU's power-off, keeps
+  failing).
+- Ending a process that holds a context (Ctrl+C, `timeout`, SIGKILL, a crash), mid-dispatch included, is harmless: on
+  the file's close the driver gives its jobs 2 s, then destroys its contexts. The exception: out-of-tree xdna-driver
+  builds older than PR #1780 wedge the NPU until a reboot when a process ends without destroying its contexts (a kill,
+  a crash, `os._exit`; Artlite's normal exit destroys them) while the device is runtime-suspended (power/control
+  `auto`, idle 5 s) and another process holds a context. Linux's in-tree driver and newer xdna-driver builds are
+  immune. A second exception, on every driver: a kill during a dispatch that never ends by itself (its tasks wait for
+  the host without a bound) often fails the next process's first dispatch.
 - `Failed to alloc dev bo memory, ret -28` in dmesg is no failure: a hole that the runtime's map of the device heap
   showed free held a context's command buffers (or a finished job's last reference), and the runtime gave up kept
   programs and tried again (`shim_xdna/device.h`, `allocate`). A `HeapFullError` after it is one.
@@ -105,9 +114,9 @@ across dispatches is written again by `OverlayDevice.set_prologue`; test with an
   step, a BD's iteration state; one 64-byte line of old data, a missed flush (`docs/development.md` "NPU pitfalls").
 - Output that changes between runs: a broken `__restrict` promise (aie-kernel-loops), a host write not flushed, or a
   missing fence.
-- Output that changes when a dispatch boundary moves (a transaction cut into parts): rerun in `turbo` and read the
-  error's size. Words that a gated dispatch end loses or repeats (aie2p-coding section 2) give garbage or a consumer
-  that waits forever, and vanish in `turbo`; an ulp that stays in `turbo` is arithmetic, not lost data.
+- Output that changes when a dispatch boundary moves (the same work in more or fewer dispatches): rerun in `turbo` and
+  read the error's size. Words that a gated dispatch end loses or repeats (aie2p-coding section 2) give garbage or a
+  consumer that waits forever, and vanish in `turbo`; an ulp that stays in `turbo` is arithmetic, not lost data.
 - `IO_PAGE_FAULT` from amdxdna in the kernel log: a DMA address outside the process's buffers (a wrong address or
   layout). With a numpy or CPython crash after it (`flags=0x0027`, a write): the NPU wrote past a host buffer
   (`Program.dispatch` refuses a buffer smaller than its ArgSpec; transactions are sized by their builders and not

@@ -25,7 +25,7 @@ from models.qwen35.image import QwenImage
 
 from .. import np_ops
 from ..common import essay
-from ..decode import mmv
+from ..decode import mmv, route_ref
 from ..goldens.text import Golden, golden
 from ..llama_cpp import llama_tokenize
 from ..model_files import require, size_gguf
@@ -175,7 +175,7 @@ def setup(request: pytest.FixtureRequest) -> tuple[_Phases, Golden, int, int]:
     path = qwen_gguf("Q4_K_M", request.param)
     require(path)
     cfg = QwenConfig.from_gguf(GGUFFile(path))
-    Lg, La = cfg.gdn_layers[0], cfg.attention_layers[0]
+    Lg, La = cfg.attention.index(False), cfg.attention.index(True)
     tokens = llama_tokenize(path, essay("apple.txt"))[:T]
     G = golden(path, tokens, ubatch=1, layers=("g", Lg, La - 1, La, cfg.num_hidden_layers - 1), names=NAMES,
                    logits="f32")
@@ -299,7 +299,7 @@ def setup16() -> tuple[_Phases, int, int]:
     path = qwen_gguf("Q4_K_M", "9B")
     require(path)
     cfg = QwenConfig.from_gguf(GGUFFile(path))
-    Lg, La = cfg.gdn_layers[0], cfg.attention_layers[0]
+    Lg, La = cfg.attention.index(False), cfg.attention.index(True)
     return _Phases(path, [Lg, La], 16), Lg, La
 
 
@@ -361,7 +361,7 @@ def setup27(request: pytest.FixtureRequest) -> tuple[_Phases, int, int]:
     path = qwen_gguf("Q4_K_M", "27B")
     require(path)
     cfg = QwenConfig.from_gguf(GGUFFile(path))
-    Lg, La = cfg.gdn_layers[0], cfg.attention_layers[0]
+    Lg, La = cfg.attention.index(False), cfg.attention.index(True)
     return _Phases(path, [Lg, La], request.param), Lg, La
 
 
@@ -719,7 +719,7 @@ def test_gdn_steps_a3b() -> None:
     rng = np.random.default_rng(3)
     x = bf16_round(rng.standard_normal((20, cfg.hidden_size)).astype(np.float32) * 0.02)
     junk = bf16_round(rng.standard_normal((12, cfg.hidden_size)).astype(np.float32) * 0.02)
-    _gdn_blocks(path, cfg.gdn_layers[0], x, junk)
+    _gdn_blocks(path, cfg.attention.index(False), x, junk)
 
 
 def test_gdn_steps_27b() -> None:
@@ -728,7 +728,7 @@ def test_gdn_steps_27b() -> None:
     require(path)
     cfg = QwenConfig.from_gguf(GGUFFile(path))
     x = bf16_round(np.random.default_rng(2).standard_normal((5, cfg.hidden_size)).astype(np.float32) * 0.02)
-    _gdn_steps(path, cfg.gdn_layers[0], x, None)
+    _gdn_steps(path, cfg.attention.index(False), x, None)
 
 
 # ----------------------------------------------------------------------
@@ -755,7 +755,7 @@ def test_overlay_sequences(size: str) -> None:
     path = checkpoint(paro) if paro else size_gguf(size)
     require(path)
     g = HfModel(path) if paro else GGUFFile(path)
-    layers = list(range(QwenConfig.from_gguf(g).attention_layers[0] + 1))
+    layers = list(range(QwenConfig.from_gguf(g).attention.index(True) + 1))
     lengths = (90, 60, 44)
     nseq = len(lengths)
     rng = np.random.default_rng(7)
@@ -856,7 +856,7 @@ def test_overlay_slice(mode: str, size: str) -> None:
 
     path = size_gguf(size)
     require(path)
-    La = QwenConfig.from_gguf(GGUFFile(path)).attention_layers[0]
+    La = QwenConfig.from_gguf(GGUFFile(path)).attention.index(True)
     n, layers = 104 if mode.startswith("split") else 34, list(range(La + 1))
     tokens = llama_tokenize(path, essay("apple.txt"))[:n]
     G_ = golden(path, tokens, ubatch=1, layers=("g", *layers), names="l_out|model.input_embed", logits="none")
@@ -882,44 +882,6 @@ def test_overlay_slice(mode: str, size: str) -> None:
     top, mean = {"9B": (4e-2, 1.5e-2), "1B": (1.2e-1, 4e-2), "35B-A3B": (5e-2, 1.5e-2),
                  "3.8-27B": (5.6e-2, 2.1e-2), "swift": (5.6e-2, 2.1e-2), "kev": (4e-2, 1.5e-2)}[size]
     assert errs.max() < top and errs.mean(0).max() < mean, (errs.max(), errs.mean(0))
-
-
-@pytest.mark.parametrize("slots", [4, 8], ids=["d4", "d8"])
-def test_overlay_pool(slots: int) -> None:
-    """Qwen3.6-35B-A3B's first layers (every one an MoE layer) on an image of an expert pool of 8 slots a layer per
-    slot of the design (``artlite.moe.pool``: each step cut after every MoE layer's routing, the missing experts packed
-    into the least recently used slots and the routing's packets rewritten between the parts; the design of 8 slots, a
-    block drafter's: two control chains) against the resident image: the residual into the LM head bit for bit, in 24
-    steps of one token, then 4 of all the slots (8 experts a token: up to every slot of the pool), most of the steps'
-    experts missed at first."""
-    from models.qwen35.overlay import QwenOverlay
-
-    path = size_gguf("35B-A3B")
-    require(path)
-    g = GGUFFile(path)
-    cfg = QwenConfig.from_gguf(g)
-    layers = list(range(cfg.attention_layers[0] + 1))
-    sizes = [1] * 24 + [slots] * 4
-    x = g.rows("token_embd.weight", [int(t) for t in np.random.default_rng(3).integers(0, 50000, sum(sizes))])
-    runs = []
-    for pool in (0, 8 * slots):
-        ov = QwenOverlay(g, layers=layers, vocab=COLS * 64, max_positions=128, slots=slots,
-                         image=QwenImage(g, cfg, layers=layers, vocab=COLS * 64, pool=pool))
-        ov.load()
-        rows, t = [], 0
-        for S in sizes:
-            ov.step(x[t:t + S], t, logits=False)
-            rows += [ov.hidden(-1, s).copy() for s in range(S)]
-            ov.accept(S)
-            t += S
-        runs.append(rows)
-        stats = ov.expert_pool and (ov.expert_pool.misses, ov.expert_pool.uses)
-        ov.dev = None
-    bad = [p for p, (a, b) in enumerate(zip(*runs, strict=True)) if not np.array_equal(a, b)]
-    assert not bad, f"positions {bad[:8]} differ from the resident image's"
-    misses, uses = stats
-    print(f"{misses} of {uses} expert uses missed")
-    assert misses > 2 * 8 * slots * len(layers) and uses > misses
 
 
 _PARO_CASES = [("qwen3.5-0.8B-paro", 1, 4), ("qwen3.5-0.8B-paro", 4, 4), ("qwen3.5-0.8B-paro", 8, 8),
@@ -950,7 +912,7 @@ def test_overlay_paro(case: str, S: int, slots: int) -> None:
     path = checkpoint(case)
     require(path)
     g = HfModel(path)
-    La = QwenConfig.from_gguf(g).attention_layers[0]
+    La = QwenConfig.from_gguf(g).attention.index(True)
     # (a slice one layer past the compared one: llama.cpp keeps a last layer's output rows of the logits only)
     ref = PseudoGguf(path) if case == "qwen3.5-0.8B-paro" else PseudoGguf(path, f16=True, layers=La + 2)
     n, layers = 34, list(range(La + 1))
@@ -984,7 +946,7 @@ def test_overlay_paro_taps() -> None:
     require(path)
     g = HfModel(path)
     cfg = QwenConfig.from_gguf(g)
-    La, tap = cfg.attention_layers[0], 2
+    La, tap = cfg.attention.index(True), 2
     layers = list(range(La + 1))
     ref = PseudoGguf(path, f16=True, layers=La + 2)
     tokens = ref.tokenize(essay("apple.txt"))[:12]
@@ -1002,27 +964,25 @@ def test_overlay_paro_taps() -> None:
     assert max(errs) < 6e-3, errs
 
 
-@pytest.mark.parametrize(("size", "slots"), [("1B", None), ("9B", None), ("35B-A3B", None), ("occamy", None),
-                                           ("3.8-27B", None), ("35B-A3B", 8)],
-                         ids=["1B", "9B", "35B-A3B", "occamy", "3.8-27B", "35B-A3B-s8"])
-def test_drafts_exact(size: str, slots: int | None) -> None:
+@pytest.mark.parametrize("size", ["1B", "9B", "35B-A3B", "occamy", "3.8-27B"])
+def test_drafts_exact(size: str) -> None:
     """A step of S slots gives each kept slot the numbers of a step of one, bit for bit, so that drafts never change a
     greedy text: the first layers up to the first full-attention layer over 120 random tokens (the attention's chains
     divide the caches from 96 positions on), by steps of one and by a generation's rounds: a token and up to SLOTS - 1
     drafts, junk (rejected: the round keeps the token) or the next tokens (the round keeps some of them); every kept
-    slot's logits (bf16 bits) those of the step of one (slots: the design's, default the model's)."""
+    slot's logits (bf16 bits) those of the step of one (the model's design)."""
     from models.qwen35.overlay import QwenOverlay
 
     path = size_gguf(size)
     require(path)
     g = GGUFFile(path)
-    layers = list(range(QwenConfig.from_gguf(g).attention_layers[0] + 1))
+    layers = list(range(QwenConfig.from_gguf(g).attention.index(True) + 1))
     P = 120
     rng = np.random.default_rng(5)
     tokens = [int(t) for t in rng.integers(0, 50000, P)]
 
     def run(drafts: bool) -> dict[int, np.ndarray]:
-        ov = QwenOverlay(g, layers=layers, vocab=COLS * 64, max_positions=P + 64, slots=slots)
+        ov = QwenOverlay(g, layers=layers, vocab=COLS * 64, max_positions=P + 64)
         ov.load()
         out, t = {}, 0
         while t < P:
@@ -1061,7 +1021,7 @@ def test_overlay_tails(size: str, pairs: bool, monkeypatch: pytest.MonkeyPatch) 
     require(path)
     g = GGUFFile(path)
     cfg = QwenConfig.from_gguf(g)
-    layers = list(range(cfg.attention_layers[0] + 1))
+    layers = list(range(cfg.attention.index(True) + 1))
     P, steps = 72, (1, 4, 3, 2, 4, 1, 3)
     tokens = [int(t) for t in np.random.default_rng(7).integers(0, 50000, P)]
 
@@ -1268,37 +1228,32 @@ def test_screened(size: str) -> None:
 # ----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("size", "L", "slots"), [("35B-A3B", 0, 4), ("occamy", 0, 4), ("occamy", 10, 4),
-                                                ("35B-A3B", 0, 8)], ids=["35B-A3B-0", "occamy-0", "occamy-10", "35B-A3B-0-s8"])
-def test_moe_layer(size: str, L: int, slots: int) -> None:
+@pytest.mark.parametrize(("size", "L"), [("35B-A3B", 0), ("occamy", 0), ("occamy", 10)],
+                         ids=["35B-A3B-0", "occamy-0", "occamy-10"])
+def test_moe_layer(size: str, L: int) -> None:
     """A layer L (GDN, then its MoE) of Qwen3.6-35B-A3B or Occamy (layer 0: Q3_K experts, 10: IQ3_XXS) as a separate
-    slice in a step of S = 1 .. slots slots (the design of 4 or 8; from position 0 after ``reset``, on one loaded
-    overlay): on the NPU's own
+    slice in a step of S = 1 .. 4 slots (from position 0 after ``reset``, on one loaded overlay): on the NPU's own
     input to the MoE (moe_in's x), the router's logits (the route object's payload) within 3e-5 of fp32 math (the
     norm weight's bf16 rounding corrected in the router's rows: ``image.QwenImage.pack``), the slots' top 8 the
     oracle's (``moe_route``); every column's control packets and expert object as the host's routing of the NPU's
-    logits makes them (``moe.route``: the union dealt as whole experts and halves; the items' weights to 1e-5: the
+    logits makes them (``route_ref``: the union dealt as whole experts and halves; the items' weights to 1e-5: the
     cores' fp32 to ~2^-16); each slot's layer output within 1% of the oracle's (``moe_ffn`` + ``shared_expert`` on
     x; Occamy's layer 10: 1.5%, its shared expert's output 2.6x the routed experts' and x small: 1.1% from the
-    oracle, 0.8% from one with the cores' bf16 gate and h = silu(gate) up). The design of 8 slots holds the model's
-    first attention layer after L (its one-pass attention cores take their chain's first column's A stream: the expert
-    objects count the chain head's A objects, ``M_NTH``; the union's halves split chains at some S)."""
-    from artlite.moe import route as MR
+    oracle, 0.8% from one with the cores' bf16 gate and h = silu(gate) up)."""
+    from artlite.decode import route as MR
     from artlite.moe.steps import cp_bytes
     from models.qwen35.overlay import QwenOverlay
 
     path = size_gguf(size)
     require(path)
     g = GGUFFile(path)
-    att = QwenConfig.from_gguf(g).attention_layers[0] if slots == 8 else -1
-    ov = QwenOverlay(g, layers=[L, att] if att >= 0 else [L], vocab=COLS * 64, max_positions=128, slots=slots)
+    ov = QwenOverlay(g, layers=[L], vocab=COLS * 64, max_positions=128)
     ov.load()
-    cfg, H = ov.cfg, ov.H
-    assert ov.op.a_chain == (4 if slots == 8 else 1)
+    cfg, H, slots = ov.cfg, ov.H, ov.SLOTS
+    assert slots == 4 and ov.op.a_chain == 1
     tokens = llama_tokenize(path, essay("apple.txt"))[:slots]
     ex = moe_ref.experts(g, L)
-    cpb, rm, nr = cp_bytes(slots), MR.rbuf_meta(slots), 2 if slots == 8 else 1  # (8 slots: a route object per 4 slots)
-    item_at, iw = (PR.META, MR.item_words(8)) if slots == 8 else (PR.M_ITEM, PR.ITEM_WORDS)
+    cpb, rm = cp_bytes(slots), MR.rbuf_meta(slots)
     for S in range(1, slots + 1):
         ov.reset()
         x = g.rows("token_embd.weight", tokens[:S])
@@ -1312,42 +1267,33 @@ def test_moe_layer(size: str, L: int, slots: int) -> None:
                           cfg.rms_norm_eps)
         W = np.asarray(g.tensor(b + "ffn_gate_inp.weight").raw, np.float32).reshape(cfg.n_experts, H)
         lg_ref = xn.astype(np.float64) @ W.T.astype(np.float64)
-        lg = np.concatenate([act[ov.xch[L] + h * PR.XB + 4 * PR.META:][:PR.XPAY].view(np.float32).reshape(4, -1)
-                             for h in range(nr)])[:S]  # (a route object's payload: [slot 4][expert] fp32)
-        # (8 slots: x single bfp16, the logits within its error: 3 - 5e-3 on token embeddings)
-        assert rel_max(lg, lg_ref) < (3e-5 if slots == 4 else 6e-3), (S, rel_max(lg, lg_ref))
-        ids, w, items = MR.route(lg, cfg.n_experts_used, COLS, slots=slots)
+        # (the route object's payload: [slot 4][expert] fp32)
+        lg = act[ov.xch[L] + 4 * PR.META:][:PR.XPAY].view(np.float32).reshape(4, -1)[:S]
+        assert rel_max(lg, lg_ref) < 3e-5, (S, rel_max(lg, lg_ref))
+        ids, w = moe_ref.moe_route(lg, cfg.n_experts_used)
+        items = route_ref.deal(sorted({int(e) for e in ids.reshape(-1)}), COLS)
         rids, rw = moe_ref.moe_route(lg_ref.astype(np.float32), cfg.n_experts_used)
-        if slots == 4:
-            assert np.array_equal(ids, rids), S
-        else:  # (a slot's top K the oracle's but where its K-th and next logits lie within the logits' errors)
-            e, K = np.abs(lg - lg_ref).max(), cfg.n_experts_used
-            for s in range(S):
-                lo = np.sort(lg_ref[s])[::-1][K - 1:K + 1]
-                assert set(ids[s].tolist()) == set(rids[s].tolist()) or lo[0] - lo[1] < 2 * e, (S, s)
-            rids, rw = ids, w  # (the outputs: on the cores' routing)
+        assert np.array_equal(ids, rids), S
         gu = ov.image.region(L, "exp_gu")
         for c in range(COLS):
             cp = act[ov.cp[L] + c * (cpb + PR.XB):][:cpb + PR.XB].view(np.uint32)
-            pw = MR.packet_words(items[c], base=dev.address("W", gu.offset), stride=gu.col_stride,
-                                 a_packet=ov.op.PACKET.get("A"), slots=slots)
-            for t0 in (0, MR.TASK2_AT) if slots == 8 else (0,):  # (8 slots: two control tasks, words between them unused)
-                assert np.array_equal(cp[t0:t0 + MR.PACKET_WORDS], pw[t0:t0 + MR.PACKET_WORDS]), (S, c, t0)
-            em = cp[rm:].view(np.int32)  # (the expert object: its metadata; 8 slots: the items its payload's first words)
+            pw = route_ref.packet_words(items[c], base=dev.address("W", gu.offset), stride=gu.col_stride,
+                                        a_packet=ov.op.PACKET.get("A"))
+            assert np.array_equal(cp[:MR.PACKET_WORDS], pw), (S, c)
+            em = cp[rm:].view(np.int32)  # (the expert object: its metadata)
             dn = ov.image.region(L, "exp_down")
             per = gu.n_rt * gu.n_kc + dn.n_rt * dn.n_kc
-            nh, nhh = (sum(h1 - h0 + 1 for _, h0, h1 in items[k]) for k in (c, c - c % ov.op.a_chain))
+            nh = sum(h1 - h0 + 1 for _, h0, h1 in items[c])
             assert (em[PR.M_NITEM], em[PR.M_NT]) == (len(items[c]), nh * per), (S, c)
-            assert ov.op.a_chain == 1 or em[PR.M_NTH] == nhh * per, (S, c)
             for i, (e, h0, h1) in enumerate(items[c]):
-                it = em[item_at + iw * i:][:iw]
+                it = em[PR.M_ITEM + PR.ITEM_WORDS * i:][:PR.ITEM_WORDS]
                 assert it[0] == e | h0 << 8 | h1 << 9
-                assert np.abs(it[1:1 + S].view(np.float32) - MR.item_weights(ids, w, e)).max() < 1e-5, (S, c, i)
+                assert np.abs(it[1:1 + S].view(np.float32) - route_ref.item_weights(ids, w, e)).max() < 1e-5, (S, c, i)
         shared = moe_ref.shared_expert(xn, *(g.tensor(b + t).dequantize() for t in
                                          ("ffn_gate_shexp.weight", "ffn_up_shexp.weight", "ffn_down_shexp.weight")),
                                    np.asarray(g.tensor(b + "ffn_gate_inp_shexp.weight").raw, np.float32).reshape(-1))
         want = xin + moe_ref.moe_ffn(xn, rids, rw, ex) + shared
-        errs = [rel_max(ov.hidden(att, slot=s), want[s]) for s in range(S)]  # (8 slots: the attention layer's input)
+        errs = [rel_max(ov.hidden(-1, slot=s), want[s]) for s in range(S)]
         print(f"S {S}: logits {rel_max(lg, lg_ref):.2e}, outputs {np.round(errs, 4).tolist()}")
         assert max(errs) < (1.5e-2 if (size, L) == ("occamy", 10) else 1e-2), (S, errs)
 

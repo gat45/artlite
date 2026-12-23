@@ -26,8 +26,6 @@ Memory: the weights the NPU streams are re-laid-out into a device buffer at load
 while the tokenizer and the designs load), at their quantization's size; nothing is written to disk.
 """
 
-import numpy as np
-
 from artlite.decode.kv import kv_precision
 from artlite.gguf_model import GGUFFile
 from artlite.hf_model import open_weights
@@ -38,11 +36,11 @@ from ..lanes import alone
 from ..model import Model
 from ..overlay_model import OverlayModel
 from ..sampling import Sampling
-from ..sequence import Sequence, embedding_rows
+from ..tokenizer import BpeTokenizer
 from .image import LlamaImage
 from .overlay import LlamaOverlay, check_formats
 from .prefill import LlamaPrefill
-from .tokenizer import BOS, chat_prompt, load_tokenizer
+from .tokenizer import chat_prompt
 
 
 class NpuLlama(OverlayModel):
@@ -71,33 +69,11 @@ class NpuLlama(OverlayModel):
         self.position = 0
         self._open_lanes()
 
-    @property
-    def capacity(self) -> int:
-        return self.overlay.max_positions
-
-    def describe(self) -> str:
-        ov = self.overlay
-        kv = f"{ov.sizes['KV'] / 1e6:.0f} MB of KV cache"
-        return (f"{ov.image.streamed_bytes() / 1e9:.2f} GB of weights, "
-                f"{kv if ov.sequences == 1 else f'{ov.sequences} sequences of {kv} each'} "
-                f"({self.capacity} positions, K {'hi + lo' if ov.kp == 2 else 'single'})")
-
     @alone
     def reset(self) -> None:
         """Forget the cached positions."""
         self.overlay.reset()
         self.position = 0
-
-    def _step_inputs(self, tokens: list[int] | Sequence) -> tuple:
-        return (embedding_rows(self.gguf, tokens, self.cfg.hidden_size),)
-
-    def _chunk_inputs(self, tokens: list[int] | Sequence, *, first: bool) -> tuple:
-        return (embedding_rows(self.gguf, tokens, self.cfg.hidden_size),)
-
-    def _chunk_logits(self, token: int, n: int) -> np.ndarray:
-        """(the LM head alone on the chunk's last output row)"""
-        x = self.prefill.hidden(n - 1)
-        return self._dispatch(lambda: self.overlay.logits_of(x))
 
 
 class Llama(Model):
@@ -115,18 +91,19 @@ class Llama(Model):
         image = LlamaImage(self.gguf, self.cfg)
         check_formats(image)
         self.weights = WeightBuffer(image)
-        self.tokenizer = load_tokenizer(path)
+        # (Llama 3's split whatever the file's tokenizer.ggml.pre says: llama-bpe, llama3, smaug-bpe or none)
+        self.tokenizer = BpeTokenizer(self.gguf, pre="llama-bpe")
         self.eos_token_ids = self.cfg.eos_token_ids
+        self.bos = int(self.gguf.meta["tokenizer.ggml.bos_token_id"])
         self.kv_k = kv_k
 
     def encode(self, text: str) -> list[int]:
-        return [self.tokenizer.special[BOS]] + self.tokenizer.encode(text)
+        return [self.bos] + self.tokenizer.encode(text)
 
-    def chat(self, messages: list[dict[str, object]], *, think: bool = False,
-             tools: list[dict[str, object]] | None = None, preserve: bool = False,
-             variables: dict[str, object] | None = None) -> list[int]:
-        return self.tokenizer.encode(chat_prompt(self.gguf, messages, tools=tools, template=self.chat_template,
-                                                 **(variables or {})))
+    def chat_text(self, messages: list[dict[str, object]], *, think: bool = False,
+                  tools: list[dict[str, object]] | None = None, preserve: bool = False,
+                  variables: dict[str, object] | None = None) -> str:
+        return chat_prompt(self.gguf, messages, tools=tools, template=self.chat_template, **(variables or {}))
 
     def sampling(self, *, think: bool = False) -> Sampling:
         return Sampling(temp=0.7, top_k=50)

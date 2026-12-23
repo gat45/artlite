@@ -49,6 +49,7 @@ def _run_profiled(tmp_path: Path, profile_args: dict[str, str], script: str) -> 
     return env["ARTLITE_PROFILE_DIR"]
 
 
+@pytest.mark.npu_subprocess
 def test_profiling_counters(tmp_path):
     """Counters mode reads back event0/event1 windows per dispatch: core counters (4), a memory-module counter (m:,
     DM bank conflicts) and shim counters (sh:, the shim DMA's tasks), in one run."""
@@ -110,6 +111,7 @@ def test_profiling_counters(tmp_path):
     assert all(v > 0 for vs in shim.values() for v in vs), shim
 
 
+@pytest.mark.npu_subprocess
 def test_profiling_trace(tmp_path):
     """Trace mode streams events to DDR and converts to Chromium JSON."""
     out_dir = _run_profiled(
@@ -147,12 +149,12 @@ op.run(np.random.default_rng(0).standard_normal(16 * 1024, np.float32).astype(bf
 
 def test_counter_limits():
     """Each tile module takes at most its AIE2P counters: core 4, memory module 2, memtile 4, shim 2."""
-    from artlite.profiling import _parse_counter_specs
+    from artlite.profiling import parse_counter_specs
 
     for prefix, n in (("", 4), ("m:", 2), ("mt:", 4), ("sh:", 2)):
-        _parse_counter_specs(",".join([f"{prefix}1:1"] * n))
+        parse_counter_specs(",".join([f"{prefix}1:1"] * n))
         with pytest.raises(ValueError, match="at most"):
-            _parse_counter_specs(",".join([f"{prefix}1:1"] * (n + 1)))
+            parse_counter_specs(",".join([f"{prefix}1:1"] * (n + 1)))
 
 
 def test_counter_registers():
@@ -182,6 +184,8 @@ def test_counter_registers():
 
 def test_profile_config_from_env():
     """The configuration is built from the environment once; a malformed value names its variable."""
+    import dataclasses
+
     from artlite.profiling import CounterSpec, ProfileConfig, TileSelection
 
     assert ProfileConfig.from_env({}) is None
@@ -202,7 +206,7 @@ def test_profile_config_from_env():
         with pytest.raises(ValueError, match=f"ARTLITE_PROFILE_{name}|bad counter pair"):
             ProfileConfig.from_env({"ARTLITE_PROFILE": "1", f"ARTLITE_PROFILE_{name}": value})
     with pytest.raises(ValueError, match="at most"):
-        ProfileConfig(mode="counters", out_dir="x", counter_specs=[CounterSpec("mem", 1, 1)] * 3)
+        dataclasses.replace(config, counter_specs=[CounterSpec("mem", 1, 1)] * 3)
 
 
 def test_profile_cache_key():
@@ -211,13 +215,14 @@ def test_profile_cache_key():
 
     from artlite.profiling import CounterSpec, ProfileConfig, TileSelection
 
-    base = ProfileConfig(mode="trace", out_dir="x")
+    runtime = {"out_dir", "convert", "sample_every"}  # (the fields that never change a design: cache_key's docstring)
+    base = ProfileConfig.from_env({"ARTLITE_PROFILE": "trace"})
     changes = {
         "mode": "counters", "counter_specs": [CounterSpec("core", 1, 2)], "trace_size": 1, "trace_events": [1],
         "trace_tiles": TileSelection.parse("first:1"), "trace_lateral": True, "trace_distribute": True,
     }
     for field in dataclasses.fields(ProfileConfig):
-        if field.name in ProfileConfig.RUNTIME_FIELDS:
+        if field.name in runtime:
             continue
         assert field.name in changes, f"{field.name}: add it to this test"
         other = dataclasses.replace(base, **{field.name: changes[field.name]})
@@ -244,6 +249,7 @@ def test_instrumented_tiles():
     assert instrumented_tiles_of(mlir, specs[1:]) == {"mt": [(0, 1)], "sh": [(0, 0)]}
 
 
+@pytest.mark.npu_subprocess
 def test_profiling_counters_multi_column(tmp_path):
     """Counters mode instruments every core of a design on the whole array."""
     out_dir = _run_profiled(tmp_path, {"ARTLITE_PROFILE": "counters"}, ARRAY_SCRIPT)

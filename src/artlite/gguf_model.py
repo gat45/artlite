@@ -517,6 +517,9 @@ class GGUFFile:
     the mapped data (nothing is read until it is used), in GGUF naming. A split model (module docstring) opens from its
     first file: ``shards`` its files and their mappings, ``tensor_info``'s offsets in the file of each tensor."""
 
+    unpermuted = False  # (a Llama's Q / K rows are as llama.cpp's converter permutes them: ``hf_model.HfModel``)
+    paro_bits = 0  # (a PARO checkpoint's weight bits: ``hf_model.HfModel``)
+
     def __init__(self, path: str):
         self.path = path
         h = _read_header(path)
@@ -689,11 +692,13 @@ class GGUFFile:
         for data, off, nbytes in self._sources(name) if name else ((d, 0, d.size) for _, d in self.files):
             _hint(data, "dontneed", off, nbytes)
 
-    def willneed(self, name: str) -> None:
+    def willneed(self, name: str, parts: list[int] | None = None, of: int = 1) -> None:
         """Ask for a tensor's pages at once, read ahead into the file cache (a table read by scattered rows every
-        decode step: its first reads would fault each page in from disk, one at a time)."""
+        decode step: its first reads would fault each page in from disk, one at a time); ``parts``: only those of its
+        ``of`` equal parts (some experts' rows of a tensor of all of them)."""
         if (m := self._mapped(name)) is not None:
-            _hint(m[0], "willneed", m[1], m[2])
+            n = m[2] // of
+            _hint(m[0], "willneed", m[1] + n * np.arange(of) if parts is None else m[1] + n * np.asarray(parts), n)
 
     def populate(self, name: str) -> None:
         """Map a tensor's pages into this process now (from the page cache, or the file), so that reads of scattered

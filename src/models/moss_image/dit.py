@@ -4,7 +4,8 @@ images' headers and reads the velocities.
 
 Tokens (``Layout``): a sequence per branch and sample, [image h w | text L | padding to 64 tokens], the branches in the
 order [negative, positive, the rest] (the call's [positive, negative, ...]), so that a block the negative branch skips
-(its ``uncond_skip_layers``) runs on one range that ends at the layout's end. A GEMM writes whole strips (bands of 128
+(its ``uncond_skip_layers``) runs on one range that ends at the layout's end (the call's second branch, whichever it is:
+skip-layer guidance's in a step that reuses the guidance, ``cfg_reuse``). A GEMM writes whole strips (bands of 128
 or 256 tokens) past its range's end, so where a range ends before the layout does (skip-layer guidance's third branch,
 a qkv GEMM split for V^T's rows) every sequence takes a multiple of 256. The GEMMs run on all of a block's tokens at
 once (each weight streamed once a step: D5), the attention per sequence, the qkv GEMM per range of at most
@@ -31,7 +32,7 @@ timesteps GEMM per block on the NPU, a run's timesteps at once: ``prepare``), th
 forward's dispatches run while the host writes the headers the next one reads, and (the run's next timestep known)
 the next step's headers of the dispatch before it, whose K sums it has read: only a single dispatch's headers wait.
 
-The limits (``check_layout``; ``check_forward`` before the load): images of at most the largest preset's pixels
+The limits (``check_layout``; ``check_forward`` before a request runs): images of at most the largest preset's pixels
 (``MAX_PIXELS``, 1680 x 2512: no larger image has run), forwards of at most ``T_MAX`` tokens (the largest that has run).
 The official pipeline has neither; a forward split into several would lift the second.
 """
@@ -39,7 +40,9 @@ The official pipeline has neither; a forward split into several would lift the s
 from __future__ import annotations
 
 import collections
+import functools
 import hashlib
+import itertools
 import math
 import os
 from collections.abc import Sequence
@@ -52,13 +55,15 @@ from artlite.dit import design as D
 from artlite.dit import gemm as G
 from artlite.dit.device import DitDevice
 from artlite.hf_model import HfModel
+from artlite.lora import apply, merge
 from artlite.operators import bfp16
 from artlite.operators.design import ROWS
 from artlite.overlay import Streamed, Transaction, Transactions, streamed
-from artlite.vision.weights import Wt, cat, computed, gguf_matrix, memory, pad_index
+from artlite.vision.weights import Source, Wt, cat, computed, gguf_matrix, memory, pad_index
 
+from .branch import Branch
+from .lora import changes
 from .modulation import Modulation, bf16
-from .pipeline import Branch
 from .sizes import LATENT as LATENT_PX
 from .sizes import PIXELS, RATIOS, fit_size
 
@@ -175,6 +180,7 @@ class Layout:
         return self.M + A.PASS_Q + ALIGN
 
 
+@functools.lru_cache(maxsize=4)
 def rope_rows(h: int, w: int, text: int, base: float = 10000.0) -> np.ndarray:
     """The official RoPE rows of a sequence (h w image tokens, then text): (h w + text, 128) [sin 64 | cos 64] as
     bf16 values (fp32), the official's fp32 phases (axes: 0, the text index or the text length, h and w centred)."""
@@ -185,8 +191,9 @@ def rope_rows(h: int, w: int, text: int, base: float = 10000.0) -> np.ndarray:
     words = np.zeros((text, 4), np.float32)
     words[:, 1] = np.arange(text)
     phase = (np.concatenate([image, words])[:, :, None] * bands).astype(np.float32).astype(np.float64)
-    out = np.concatenate([np.sin(phase), np.cos(phase)], 1).reshape(len(phase), -1).astype(np.float32)
-    return bf16(out)
+    out = bf16(np.concatenate([np.sin(phase), np.cos(phase)], 1).reshape(len(phase), -1).astype(np.float32))
+    out.setflags(write=False)  # (kept)
+    return out
 
 
 def check_layout(lay: Layout) -> None:
@@ -232,9 +239,9 @@ class NpuDit:
     """MOSS-Image's DiT (a ``transformer/`` directory, or the pipeline's directory) on the NPU's DiT overlay
     (``npu``: a ``DitDevice``, default a new one): ``self(latents, timestep, branches)`` the velocities
     (``pipeline.Transformer``); ``begin(timesteps)`` a run's start (K smoothing from zero, the steps' v tables at
-    once)."""
+    once). ``loras``: LoRA files with their strengths, merged into the weights (``artlite.lora``)."""
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, *, loras: Sequence[tuple[str, float]] = ()) -> None:
         sub = os.path.join(path, "transformer")
         self.hf = hf = HfModel(sub if os.path.isdir(sub) else path)
         m, a = hf.meta, "moss_image."
@@ -245,7 +252,8 @@ class NpuDit:
                                       f"runs {(DIM, FFN, HEADS, LATENT, TEXT)}")
         self.depth = int(m[a + "block_count"])
         self.base = float(m[a + "rope.freq_base"])
-        self.mod = Modulation(hf)
+        self._loras = changes(hf, loras)
+        self.mod = Modulation(hf, self._loras)
         self.npu = DitDevice()
         self._cmds: dict[str, dict] = {}
         self._acmds: dict[int, dict] = {}
@@ -256,6 +264,7 @@ class NpuDit:
         self._v: dict[float, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
         self._texts: collections.OrderedDict[bytes, np.ndarray] = collections.OrderedDict()
         self._inputs_key: tuple | None = None
+        self._text_rows: list[tuple[int, int]] = []  # (xr0's bytes [a, b) that hold text rows; the others are zeros)
         self._rope_key: Layout | None = None
         self._lat_key: Layout | None = None
         self.c = np.zeros((self.depth, HEADS, HD), np.float32)  # (K smoothing: per block and head)
@@ -263,15 +272,27 @@ class NpuDit:
         self._hdr: dict[tuple, tuple] = {}  # (header item -> the (timestep, c version) its images hold)
         self._tsl: dict[float, dict] = {}  # (the header slots of the last timesteps that depend on them alone)
         self._run: list[float] = []  # (the run's timesteps: ``begin``)
-        self._ctx: tuple[tuple, tuple] | None = None  # (the last call's text rows and their keys: ``texts``)
+        self._ctx: list[tuple[np.ndarray, bytes]] = []  # (the last contexts and their keys: ``texts``)
         self._load()
 
     # -- weights
+    def _host(self, name: str) -> np.ndarray:
+        """A tensor's fp32 values, the LoRAs' changes included."""
+        w = self.hf.tensor(name).dequantize().astype(np.float32)
+        return apply(w, self._loras[name]) if name in self._loras else w
+
     def vec(self, name: str) -> np.ndarray:
-        return self.hf.tensor(name).dequantize().reshape(-1).astype(np.float32)
+        return self._host(name).reshape(-1)
 
     def _mat(self, name: str) -> Wt:
-        return gguf_matrix(self.hf, name)
+        if name not in self._loras:
+            return gguf_matrix(self.hf, name)
+        t = self.hf.tensor(name)
+        if t.qtype != "BF16":
+            raise NotImplementedError(f"{name}: a LoRA on {t.qtype} weights (BF16 ones only)")
+        w = merge(t.raw, self._loras[name], name)
+        self.hf.release(name)
+        return Wt.of(Source(f"lora:{name}", "BF16", *w.shape, w.view(np.uint8)))
 
     @staticmethod
     def gemms(m: int, *, text: bool = False) -> dict[str, G.Gemm]:
@@ -295,7 +316,7 @@ class NpuDit:
                               part=True, xpitch=HP, ypitch=XP)}
 
     def _load(self) -> None:
-        npu, mat, vec = self.npu, self._mat, self.vec
+        npu, vec = self.npu, self.vec
         sh, tsh, ends = self.gemms(128), self.gemms(128, text=True), self.ends(128)
         self.w: list[dict[str, list[int]]] = []
         self.norm1, self.norm2, self.qn, self.kn = [], [], [], []
@@ -304,6 +325,9 @@ class NpuDit:
         npu.alloc_group({f"b{i}.{k}_{r}": g.w_bytes() for i in range(self.depth) for k, g in sh.items()
                          for r in range(ROWS)})
         for i in range(self.depth):
+            for name in self._loras:  # (read ahead: the merge reads through the mapping)
+                if name.startswith(f"blk.{i + 1}."):
+                    self.hf.willneed(name)
             self.w.append({k: npu.weights(f"b{i}.{k}", sh[k], x)
                            for k, x in self.block_mats(f"blk.{i}").items()})
             for lst, n in ((self.norm1, "norm1"), (self.norm2, "norm2"), (self.qn, "q_norm"), (self.kn, "k_norm")):
@@ -312,7 +336,7 @@ class NpuDit:
         em = self.end_mats()
         self.we = npu.weights("emb", ends["emb"], em["emb"])
         npu.headers("emb", ends["emb"], gate=np.ones(DIM, np.float32))
-        self.wh_host = mat("final_linear_video.weight").numpy()  # (LATENT, DIM: the head's v on the host)
+        self.wh_host = self._host("final_linear_video.weight")  # (LATENT, DIM: the head's v on the host)
         self.wh = npu.weights("head", ends["head"], em["head"])
         self.final = vec("final_norm_video.weight")
         self.wrp: dict[int, list[int]] = {}
@@ -335,6 +359,7 @@ class NpuDit:
             npu.headers(f"t{j}.d2", tsh["d2"], bias=vec(f"{p}.ffn_down.bias"), gate=ones, fac=nxt)
         npu.headers("tproj2", ends["tp2"], bias=vec("text_embedder.proj.bias"), gate=np.ones(DIM, np.float32),
                     fac=vec("text_embedder.blocks.0.norm1.weight"))
+        self._loras = {}  # (merged; the time conditioning keeps its own)
 
     def block_mats(self, p: str) -> dict[str, Wt]:
         """A block's GEMMs' weights (``gemms``: W's rows their output channels) of its tensors ``p``.* (``blk.<i>``,
@@ -391,7 +416,8 @@ class NpuDit:
     def _bufs(self, lay: Layout, p: str = "") -> dict[str, int]:
         """A layout's activations (``p``: the text refiner's prefix): in the device's shared buffer (the VAE decoder's
         tensors use it between runs: ``ImageStore.shared``, ``__call__``'s claim), but for the zeros, asked for at once
-        (a buffer that grows moves them all)."""
+        (a buffer that grows moves them all), and V^T: the k-th qkv GEMM of a block writes image ``vt<k>``, of its own,
+        as large as any block's k-th needs (all taken here, before an op addresses one: an image that grows moves)."""
         T = lay.tokens()
         rbs = DIM // D.PASS * D.OCH * 2
         tail = D.BANDS * 1152
@@ -406,6 +432,13 @@ class NpuDit:
         out = {k: self._buf(names[k], n, shared=True) for k, n in sizes.items()}
         if not p:
             out["zero"] = self._buf("zero", T // 16 * 1152 + tail)
+        vt: list[int] = []  # (V^T's bytes by the GEMM's place in its block)
+        for runs in {((0, lay.M),)} if p else {tuple(lay.runs(i)) for i in range(self.depth)}:
+            gemms = [self.gemms(s1 - s0)["qkv"] for t0, t1 in runs for s0, s1 in lay.segments(t0, t1)]
+            vt = [max(a, b) for a, b in itertools.zip_longest(vt, [g.vt_bytes(g.vt_keys()) for g in gemms],
+                                                              fillvalue=0)]
+        for k, n in enumerate(vt):
+            out[f"vt{k}"] = self._buf(f"{p}vt{k}", n)
         return out
 
     def _cmd(self, g: G.Gemm) -> dict:
@@ -422,14 +455,15 @@ class NpuDit:
     # -- programs
     def _block_ops(self, lay: Layout, b: dict[str, int], w: dict[str, list[int]], *, layer: int = 0,
                    text: bool = False) -> list[tuple]:
-        """Block ``layer``'s ops on the layout's runs (``text``: the refiner's, on all tokens): (kind, GEMM or
-        attention, addresses; the qkv GEMMs' K sums ``ks`` None: the program assigns them)."""
+        """Block ``layer``'s ops on the layout's runs (``text``: the refiner's, on all tokens; ``b``: ``_bufs``'):
+        (kind, GEMM or attention, addresses; the qkv GEMMs' K sums ``ks`` None: the program assigns them)."""
         rbs = DIM // D.PASS * D.OCH * 2
         ops = []
+        k = 0  # (the block's qkv GEMMs so far)
         for t0, t1 in (lay.runs(layer) if not text else [(0, lay.M)]):
             for s0, s1 in lay.segments(t0, t1):
                 g = self.gemms(s1 - s0, text=text)["qkv"]
-                vt = self._buf(("t" if text else "") + f"vt{s0}", g.vt_bytes(g.vt_keys()))
+                vt, k = b[f"vt{k}"], k + 1
                 ops.append(self._op(g, x=b["p1"] + s0 // 16 * XP, w=w["qkv"], y=b["qk"] + s0 // 16 * PQ, vt=vt,
                                     vk=g.vt_keys(), ks=None, st=b["xr"] + s0 // 8 * rbs, st_rbs=rbs, fence=True))
                 for s in lay.seqs:
@@ -538,7 +572,9 @@ class NpuDit:
 
     # -- inputs
     def _write_inputs(self, lay: Layout, rows: list[list[np.ndarray]], key: tuple) -> None:
-        """The layout's residual start (zeros, each sequence's text rows) and its RoPE k-tiles in the block's panels."""
+        """The layout's residual start (zeros, each sequence's text rows) and its RoPE k-tiles in the block's panels. Of
+        the start only the row blocks of text are converted and written: with ``cfg_reuse`` the layout changes at every
+        step, and all of its rows take 0.1-0.2 s at 1024 x 1024."""
         T = lay.tokens()
         if self._rope_key != lay:
             sc = np.zeros((T, HD), np.float32)
@@ -547,10 +583,20 @@ class NpuDit:
             self._write_rope("p1", sc)
             self._rope_key = lay
         if self._inputs_key != key:
-            x = np.zeros((T, DIM), np.float32)
+            v = self.npu.view("xr0")
+            old = self._text_rows if self._inputs_key is not None else [(0, v.size)]
+            self._inputs_key = None  # (until all is written: an exception between leaves no key of half the rows)
+            for a, b in old:
+                v[a:b] = 0
+                self.npu.flush("xr0", a, b - a)
+            self._text_rows = []
+            rb = DIM // D.PASS * D.OCH * 2  # (the bytes of 8 tokens)
             for s in lay.seqs:
-                x[s.t0 + s.hw:s.t0 + s.s] = rows[s.branch][s.sample]
-            self.npu.write("xr0", G.xplanes(x))
+                r0 = (s.t0 + s.hw) // 8
+                x = np.zeros((-(-(s.t0 + s.s) // 8) * 8 - 8 * r0, DIM), np.float32)
+                x[s.t0 + s.hw - 8 * r0:][:s.text] = rows[s.branch][s.sample]
+                self.npu.write("xr0", G.xplanes(x), r0 * rb)
+                self._text_rows.append((r0 * rb, r0 * rb + len(x) // 8 * rb))
             self._inputs_key = key
 
     def _write_rope(self, name: str, sc: np.ndarray) -> None:
@@ -580,10 +626,16 @@ class NpuDit:
     # -- the step's numbers
     def begin(self, timesteps: Sequence[float]) -> None:
         """A run's start: K smoothing from c = 0 (each forward then moves c to its keys' mean) and the timesteps'
-        numbers prepared."""
+        numbers prepared. The numbers of a run with other timesteps are given up whole (~4 MB each), not only its other
+        timesteps': the host's matrix products round a timestep's last bits by the batch it is in, and a run's image
+        depends on its options alone."""
         self.c[:] = 0
         self._cver += 1
-        self._run = [float(np.float32(t)) for t in timesteps]
+        run = [float(np.float32(t)) for t in timesteps]
+        if run != self._run:
+            for held in (self._v, self._tsl, self._hdr):
+                held.clear()
+        self._run = run
         self.prepare(timesteps)
 
     def prepare(self, timesteps: Sequence[float]) -> None:
@@ -629,8 +681,8 @@ class NpuDit:
                 y = G.from_xrows(self.npu.read(name, g.tokens // 8 * g.rbs), g.tokens, g.N)
                 v = y[:n] + y[n:2 * n]
                 (vq if kind == "qkv" else vu)[:, layer, perm[kind]] = v
-        for k, t in enumerate(ts):
-            self._v[float(t)] = (blocks[k], head[k], vq[k], vu[k])
+        for k, t in enumerate(ts):  # (copies: a view would keep the whole batch's arrays)
+            self._v[float(t)] = (blocks[k].copy(), head[k].copy(), vq[k].copy(), vu[k].copy())
 
     def _tslots(self, t: float) -> dict:
         """The header slots of timestep t that depend on it alone (every block's at once; the last two kept)."""
@@ -734,16 +786,15 @@ class NpuDit:
         return [rows[s.t0:s.t0 + s.text].copy() for s in lay.seqs]
 
     def texts(self, branches: Sequence[Branch]) -> tuple[list[list[np.ndarray]], tuple]:
-        """Each branch's samples' refined text rows (cached by the text encoder rows' bytes; the same arrays as the last
-        call's: by identity), and their keys."""
-        ctx = tuple(c for br in branches for c in br.contexts)
-        if self._ctx is not None and len(ctx) == len(self._ctx[0]) and all(
-                a is b for a, b in zip(ctx, self._ctx[0], strict=True)):
-            flat = self._ctx[1]
-        else:
-            flat = tuple(hashlib.blake2b(np.ascontiguousarray(c, np.float32).data, digest_size=16).digest()
-                         for c in ctx)
-            self._ctx = (ctx, flat)
+        """Each branch's samples' refined text rows (cached by the text encoder rows' bytes; arrays of the run's calls
+        before: by identity), and their keys."""
+        ctx = [c for br in branches for c in br.contexts]
+        held = {id(c): k for c, k in self._ctx}
+        if any(id(c) not in held for c in ctx):
+            self._ctx = [(c, hashlib.blake2b(np.ascontiguousarray(c, np.float32).data, digest_size=16).digest())
+                         for c in ctx]
+            held = {id(c): k for c, k in self._ctx}
+        flat = [held[id(c)] for c in ctx]
         keys, i = [], 0
         for br in branches:
             keys.append(list(flat[i:i + len(br.contexts)]))

@@ -124,16 +124,25 @@ Tools:
   cut conflicts in the C regions from 15.9K to 0.4K cycles per 1280 x 1280 GEMM op and made the op 8% faster. It needs a
   two-stage loop (NS 2): with NS 3, a block's stores meet the loads two blocks later.
 - **An object read in two parts, each part paired with another stream** (an m-64 A object's two k-tiles, each paired
-  with a different B slot): split the object over two regions (two chained BDs: `aie2p-coding` section 8) so that part
-  j sits in region 2 + j, and keep the other stream's parity (the op's command in B slot 0, so that k-tile i is in B
-  slot (i + 1) % 2). On sd15's 16x16 GEMM, memory stalls dropped from 7.6 to 3.6 us, 12% faster per op; with the parity
-  off by one, every k-tile conflicts. Where one object feeds several calls (a conv's rows, in two regions), order the
-  calls so that their regions alternate with the B slots (the vision overlay's `ops.conv.ORDER2`, rotated by one in odd
-  chunks of 9 taps: 37% fewer memory stalls).
-- **A bank annotation is also a scheduling hint**: annotating the C loads of the fp32-C MAC's second 8-row panel as
-  bank b (same addresses, still on slot A: aie-kernel-loops `machine-model.md`) makes it pipeline at II 41 instead of 43
-  (`render_mac(c2_bank=)`; annotating the stores too, or every load, gives no pipelining or II 43-44). Sweep annotations
-  like pragmas.
+  with a different B slot): split the object over two regions (two chained BDs: `aie2p-coding` `reference/dma.md`)
+  so that part j sits in region 2 + j, and keep the other stream's parity (the op's command in B slot 0, so that k-tile
+  i is in B slot (i + 1) % 2). On sd15's 16x16 GEMM, memory stalls dropped from 7.6 to 3.6 us, 12% faster per op; with
+  the parity off by one, every k-tile conflicts. Where one object feeds several calls (a conv's rows, in two regions),
+  order the calls so that their regions alternate with the B slots (the vision overlay's `ops.conv.ORDER2`, rotated by
+  one in odd chunks of 9 taps: 37% fewer memory stalls).
+- **A bank annotation is also a scheduling hint**: on the fp32-C MAC the C loads of the second 8-row panel annotated as
+  bank d instead of the first panel's c (`render_mac(c2_bank=)`; the same addresses, still on slot A: aie-kernel-loops
+  `machine-model.md`) take the loop from II 37-38 to 36, as bank b to 44; on the same loop with another distance
+  between the panels (the DiT's C halves) d leaves it unpipelined. Sweep annotations like pragmas, per caller, and
+  again after a toolchain update.
+- **Move a stream to the other load port when accumulator loads fill one**: the fp32-C MAC's 16 C loads can only use
+  slot A; with A's pops on slot A too it is bound at 34 there, with both panel streams on slot B
+  (`BInR<aie_dm_resource::b>`) the ports carry 16 and 36 and the loop schedules 1-8 cycles shorter (SD 1.5's UNet -7%).
+- **Two cores reading one block** (a neighbour's slot read directly: the DiT attention's partners) stall each other
+  when they read it in the same cycles: its region serves one access a cycle. Keep them apart by the hand-over: the
+  owner releases the block after its own first pass over it, and starts the next block only after the reader has given
+  the previous one back, which bounds the lag on both sides (`dit/core.cc.jinja`, `_block`; giving it back later let
+  the lag drift until both read together: 154 -> 363 stall cycles a block of 2500).
 - **When the streams outnumber the regions** (double-buffered A and D, a C tile, DMA writes of the next objects), list
   per window which buffers the core streams (a hard constraint: never two in one region) and which ones the DMA writes
   (a soft constraint: keep them out of the streamed regions), then pick the fitting assignment with the fewest soft

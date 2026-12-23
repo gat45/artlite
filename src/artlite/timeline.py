@@ -15,11 +15,11 @@ at every ``sync``, for the vision overlay after every op (``Seq.op``), for the D
 ``Dispatch`` (``gemm`` / ``attn`` / ``vattn`` / ``conv``). A segment is named by the code that starts it, found on the
 stack: the innermost caller outside the sequencer's own modules, with its first argument that is a string or a
 (layer, name) phase, and for a decode sync the count of syncs so far in that call (``MoeTransfers.build#2``,
-``QwenOverlay._phase(gdn_out)#0``); for an op, that caller (a lambda's: the function that made it) with its string
-argument and the op kind (``gemm(l.l2.v):gemm``), and a DiT op's shape, as one loop may issue all of a step's ops
-(``_program:gemm 3072x9216``: a GEMM's K x N; a convolution's channels, kernel and level). A decode phase's sync waits
-for its producers before its own inputs and outputs are issued, so a segment named after a phase holds that phase's
-work. The segments of one name form a class.
+``Attn256Overlay.gemv_phase(gdn_out)#0``); for an op, that caller (a lambda's: the function that made it) with its
+string argument and the op kind (``gemm(l.l2.v):gemm``), and a DiT op's shape, as one loop may issue all of a step's
+ops (``_program:gemm 3072x9216``: a GEMM's K x N; a convolution's channels, kernel and level). A decode phase's sync
+waits for its producers before its own inputs and outputs are issued, so a segment named after a phase holds that
+phase's work. The segments of one name form a class.
 
 **The timeline.** Each class of a transaction has a tile module's counters (a core module's, then a core tile's memory
 module's; the modules ``--cores`` / ``--pc`` / ``--calls`` / ``--counters`` use are left out; past them the last is
@@ -42,11 +42,12 @@ token, its outputs' DDR sync) stays in its issue.
 **Bytes.** Each segment's bytes are the shim tasks it pushes, read from the transaction's words after each dispatch (each
 push's chain of BDs as the step patched them, its repeats), and the tasks the array pushes itself: a fill without a
 packet header of at most ``CONTROL_BYTES`` whose bytes in DRAM, read after the dispatch, decode as control packets to
-the column's shim (the MoE routing's expert slabs, ``moe.route``) adds the tasks those packets push. A segment's port
-time is its read bytes at ``--rate``; its time over that is what the bytes do not explain. Bytes are priced where they
-are pushed, which is often before the segment whose cores read them: a column-major weight run (one task a column for
-several phases), a phase's weights queued before its sync, the expert slabs pushed with the routing. The dispatch's
-total is exact; a class's "over" is read beside the classes around it.
+the column's shim (the MoE routing's expert slabs, ``decode.route``; on an expert pool the array pushes that fill too,
+``moe.mailbox``) adds the tasks those packets push. A segment's port time is its read bytes at ``--rate``; its time over
+that is what the bytes do not explain. Bytes are priced where they are pushed, which is often before the segment whose
+cores read them: a column-major weight run (one task a column for several phases), a phase's weights queued before its
+sync, the expert slabs pushed with the routing. The dispatch's total is exact; a class's "over" is read beside the
+classes around it.
 
 **The cores** (``--cores`` / ``--pc`` / ``--calls`` / ``--counters``, each on the core rows it names, in the columns
 ``--cols``): their core modules count lock, stream and memory stalls and all cycles, cycles in PC ranges, calls of
@@ -151,7 +152,7 @@ class CoreCounters:
 
 def _core_modes(args: argparse.Namespace) -> dict[int, CoreCounters]:
     """The core rows' counters the options ask for."""
-    from .profiling import _parse_counter_specs
+    from .profiling import parse_counter_specs
 
     lock, stream, mem, true = (npu_regs.EVENT_LOCK_STALL, npu_regs.EVENT_STREAM_STALL, npu_regs.EVENT_MEMORY_STALL,
                                npu_regs.EVENT_TRUE)
@@ -182,7 +183,7 @@ def _core_modes(args: argparse.Namespace) -> dict[int, CoreCounters]:
                                    [f"calls {n}" for n in names], names))
     for spec in args.counters:
         row, _, what = spec.partition(":")
-        specs = _parse_counter_specs(what)
+        specs = parse_counter_specs(what)
         if any(s.module not in ("core", "mem") for s in specs):
             raise ValueError(f"--counters {spec}: a core tile's modules only (core, m:)")
         pairs: dict[str, list[tuple[int, int]]] = {}
@@ -201,8 +202,8 @@ def _core_modes(args: argparse.Namespace) -> dict[int, CoreCounters]:
 def _match(functions: list[tuple[int, int, str, str | None]], name: str) -> list[tuple[int, int, str, str | None]]:
     """The functions (start, end, name, code page) a name means: its short (demangled) name or mangled name exactly,
     else the ones whose short name contains it."""
-    exact = [f for f in functions if name in (f[2], coredump._short(f[2]))]
-    return exact or [f for f in functions if name in coredump._short(f[2])]
+    exact = [f for f in functions if name in (f[2], coredump.short_name(f[2]))]
+    return exact or [f for f in functions if name in coredump.short_name(f[2])]
 
 
 def resolve(design: coredump.Design, col: int, row: int, spec: str) -> tuple[int, int, str]:
@@ -212,17 +213,17 @@ def resolve(design: coredump.Design, col: int, row: int, spec: str) -> tuple[int
         a, _, b = spec.partition("-")
         return int(a, 16), int(b, 16), spec
     images: list[tuple[str | None, coredump.Image]] = []
-    for dev in coredump._devices(design.prj).get((col, row), ()):
-        if (img := coredump._image(coredump._core_elf(design.prj, dev, col, row))) is not None:
+    for dev in coredump.core_devices(design.prj).get((col, row), ()):
+        if (img := coredump.read_image(coredump.core_elf(design.prj, dev, col, row))) is not None:
             images.append((None, img))
     pages = design.pages_of(col, row)
-    page_imgs = {n: img for n in (pages.names if pages else ()) if (img := coredump._page_image(design, pages, n))}
+    page_imgs = {n: img for n in (pages.names if pages else ()) if (img := coredump.page_image(design, pages, n))}
     images += list(page_imgs.items())
     functions = [(s, e, n, page) for page, img in images for s, e, n in img.functions  # (a page's ELF lists the
                  if page is None or img.code_at <= s < img.code_at + len(img.code)]  # resident code's functions too)
     found = set(_match(functions, spec))
     if len(found) != 1:
-        names = ", ".join(sorted(coredump._short(f[2]) for f in found))
+        names = ", ".join(sorted(coredump.short_name(f[2]) for f in found))
         what = "no function" if not found else f"{len(found)} functions ({names[:200]})"
         raise ValueError(f"{spec!r}: {what} of core ({col}, {row}) in {os.path.basename(design.work_dir)}")
     start, end, name, page = found.pop()
@@ -234,7 +235,7 @@ def resolve(design: coredump.Design, col: int, row: int, spec: str) -> tuple[int
                              f"{', '.join(shared)} of core ({col}, {row}) share: the counters would count those too. "
                              "Count it in a build whose other pages' entries are emptied (their code ends before it), or "
                              "give a hex range past their code")
-    return start, end, coredump._short(name)
+    return start, end, coredump.short_name(name)
 
 
 # --- segments ---------------------------------------------------------------------------------------------------------
@@ -248,9 +249,9 @@ class Seg:
     name: str
     site: str
     op: int
+    extra: bool
     issued: int = -1
     end: int = -1
-    extra: bool = False
 
 
 def _args(f: types.FrameType) -> list[tuple[str, Any]]:
@@ -298,11 +299,11 @@ def _shape(op: object) -> str:
     return ""
 
 
-def _device_near(depth: int = 8) -> overlay.OverlayDevice | None:
+def _device_near() -> overlay.OverlayDevice | None:
     """The overlay device of the code that creates a sequencer (``VisionDevice.seq``, ``DitDevice.seq``): the first
-    argument on the stack that is one or holds one as ``dev``."""
+    argument on the stack, within 8 frames, that is one or holds one as ``dev``."""
     f = sys._getframe(2)
-    for _ in range(depth):
+    for _ in range(8):
         if f is None:
             break
         code = f.f_code
@@ -376,7 +377,7 @@ class Recorder:
             self._ops(lambda: slot.setup(self.t))
             self.ready.add(slot)
         self._ops(lambda: slot.mark(self.t, START))
-        self.segs.append(Seg(name, site, self.t.n_ops, extra=extra))
+        self.segs.append(Seg(name, site, self.t.n_ops, extra))
 
     def mark_issued(self) -> None:
         seg = self.segs[-1]
@@ -421,7 +422,7 @@ class Recorder:
         self.calls[id(f)] = (f, k + 1)
         return f"{_name(f)}#{k}", f"{os.path.basename(f.f_code.co_filename)}:{f.f_lineno}"
 
-    def op_site(self, kind: str, op: object = None) -> tuple[str, str]:
+    def op_site(self, kind: str, op: object | None) -> tuple[str, str]:
         """The class of an op (vision, DiT: its caller, its kind, a DiT op's shape) and its code."""
         f, kind = _site(kind)
         shape = _shape(op)
@@ -502,8 +503,9 @@ class Layout:
 
     def analyze(self, words: np.ndarray, names: tuple[str, ...]) -> None:
         """Its pushes (their classes, BDs), its operations per class (the timeline's aside), the fills that may carry
-        control packets: a fill without a packet header of at most ``CONTROL_BYTES`` (``controls``)."""
-        all_ops = txn.op_words(words)
+        control packets: a fill without a packet header of at most ``CONTROL_BYTES``, pushed here or written only
+        (``controls``)."""
+        all_ops = txn.op_offsets(words[4:])
         assert len(all_ops) >= self.firsts[-1], "the words are not the recorded transaction's"
         self.classes = sorted(set(names))
         index = {n: i for i, n in enumerate(self.classes)}
@@ -516,6 +518,10 @@ class Layout:
         self.controls = [(names[self.seg_of(p.op)], p.col, p.bds[0]) for p in pushes
                          if p.d == txn.MM2S and not words[p.bds[0][2]] & txn.BD_PACKET
                          and 4 * sum(int(words[w[0]]) for w in p.bds) * p.repeat <= CONTROL_BYTES]
+        pushed = set(self.bd_word.tolist())
+        self.controls += [(names[self.seg_of(op)], col, bd) for op, col, bd in _bd_writes(words)
+                          if bd[0] not in pushed and not words[bd[2]] & txn.BD_PACKET
+                          and 4 * int(words[bd[0]]) <= CONTROL_BYTES]
         kinds = {txn.OP_WRITE: "write", txn.OP_BLOCKWRITE: "bd", txn.OP_TCT: "tct", txn.OP_MASKPOLL: "poll"}
         ops: dict[str, Counter] = defaultdict(Counter)
         for i, (_, op) in enumerate(all_ops):
@@ -535,10 +541,11 @@ class Layout:
 
 
 def _pushes(words: np.ndarray) -> Iterator[Push]:
-    """The shim tasks a transaction pushes (every part's: ``txn.parts``), their chains as the words link them."""
+    """The shim tasks a transaction pushes, their chains as the words link them."""
     w = np.ascontiguousarray(words, np.uint32).tolist()
     at: dict[tuple[int, int], list[int]] = {}  # ((column, BD) -> its words' indices in the words, -1: not written)
-    for i, (p, op) in enumerate(txn.op_words(words)):
+    for i, (p, op) in enumerate(txn.op_offsets(words[4:])):
+        p += 4
         if op != txn.OP_BLOCKWRITE and op != txn.OP_WRITE:
             continue
         addr = w[p + 2]
@@ -566,13 +573,23 @@ def _pushes(words: np.ndarray) -> Iterator[Push]:
                 at.setdefault((col, bd), [-1] * 8)[k // 4] = p + 4 + j
 
 
-def _chain(bds: dict[tuple[int, int], list[int]], col: int, push: int) -> int:
-    """A push's bytes (its chain's lengths times its repeats), from the BDs' words."""
+def _bd_writes(words: np.ndarray) -> Iterator[tuple[int, int, list[int]]]:
+    """The shim BDs a transaction writes whole: (operation, column, their 8 words' indices)."""
+    for i, (p, op) in enumerate(txn.op_offsets(words[4:])):
+        if op == txn.OP_BLOCKWRITE:
+            addr = int(words[p + 6])
+            bd, at = divmod((addr & 0xFFFFF) - txn.SHIM_BD0, txn.BD_BYTES)
+            if (addr >> 20) & 0x1F == 0 and 0 <= bd < txn.SHIM_BDS and at == 0 and words[p + 7] >> 2 >= 12:
+                yield i, addr >> 25, list(range(p + 8, p + 16))
+
+
+def _chain(bds: dict[tuple[int, int], list[int]], push: int) -> int:
+    """A push's bytes (its chain's lengths times its repeats), from column 0's BDs' words."""
     bd, repeat = push & 0xF, ((push >> 16) & 0xFF) + 1
     nbytes, seen = 0, set()
     while bd is not None and bd not in seen:
         seen.add(bd)
-        w = bds.get((col, bd), [0] * 8)
+        w = bds.get((0, bd), [0] * 8)
         nbytes += 4 * w[0]
         bd = (w[7] >> 27) & 0xF if w[7] & txn.BD_USE_NEXT else None
     return nbytes * repeat
@@ -599,7 +616,7 @@ def control_pushes(words: Sequence[int]) -> list[tuple[int, int, int]] | None:
                 bd, w = divmod(r - txn.SHIM_BD0, txn.BD_BYTES)
                 bds.setdefault((0, bd), [0] * 8)[w // 4] = v
             elif r in _SHIM_QUEUES:
-                out.append((*_SHIM_QUEUES[r], _chain(bds, 0, v)))
+                out.append((*_SHIM_QUEUES[r], _chain(bds, v)))
         i += 2 + k
     return out
 
@@ -630,6 +647,8 @@ class Timeline:
         self.devices: weakref.WeakSet[overlay.OverlayDevice] = weakref.WeakSet()
         self._last_dev: Callable[[], overlay.OverlayDevice | None] = lambda: None
         self._recorders: weakref.WeakKeyDictionary[txn.Txn, Recorder] = weakref.WeakKeyDictionary()
+        # (an overlay transaction built from registered words: their kind and layout)
+        self._links: weakref.WeakKeyDictionary[object, tuple[Shape, Layout]] = weakref.WeakKeyDictionary()
         self.shim_pairs: list[tuple[int, int]] = []
         self.errors: dict[str, str] = {}  # (design -> why its cores are not counted)
         self._saved: list[tuple[object, str, object]] = []
@@ -654,12 +673,12 @@ class Timeline:
         def seq_init(orig: Callable) -> Callable:
             def init(self: Any, op: Any, **kw: Any) -> None:
                 orig(self, op, **kw)
-                self._tl = Recorder(tl, self.txn, design=lambda: tl._design_of(op), label=_label(_site()[0]))
+                Recorder(tl, self.txn, design=lambda: tl._design_of(op), label=_label(_site()[0]))
             return init
 
         def seq_sync(orig: Callable) -> Callable:
             def sync(self: Any, fills: bool = False) -> None:
-                rec = getattr(self, "_tl", None)
+                rec = tl._recorders.get(self.txn)
                 if rec is None:
                     return orig(self, fills)
                 rec.mark_issued()
@@ -693,12 +712,12 @@ class Timeline:
                     orig(self, *a, **kw)
                     s, dev = seq_of(self), _device_near()
                     design = _designs_of(dev) if dev is not None else tl._last_design
-                    s._tl = Recorder(tl, s.t, design=design, label=_label(_site()[0]))
+                    Recorder(tl, s.t, design=design, label=_label(_site()[0]))
                 return f
 
             def op(orig: Callable, kind: str) -> Callable:
                 def f(self: Any, *a: Any, **kw: Any) -> Any:
-                    rec = getattr(seq_of(self), "_tl", None)
+                    rec = tl._recorders.get(seq_of(self).t)
                     if rec is not None and not rec.finished:
                         rec.op_start(*rec.op_site(kind, a[0] if a else None))
                     out = orig(self, *a, **kw)
@@ -719,10 +738,11 @@ class Timeline:
         from .vision import shell as vshell
         ops_seq(vseq.Seq, ("op",), lambda s: s)
         ops_seq(ddev.Dispatch, ("gemm", "attn", "vattn", "conv"), lambda d: d.s)
+        self._patch(ddev.Dispatch, "REPLAY", lambda orig: False)  # (each op's own pushes and polls)
 
         def complete(orig: Callable) -> Callable:
             def f(self: Any, u: int) -> None:
-                rec = getattr(self, "_tl", None)
+                rec = tl._recorders.get(self.t)
                 if rec is None or rec.finished or u < self.frontier:
                     return orig(self, u)
                 rec.poll(rec.indices.get(u), lambda: orig(self, u))
@@ -733,7 +753,7 @@ class Timeline:
         def pushed(orig: Callable) -> Callable:
             def f(self: Any, key: tuple) -> tuple:
                 out = orig(self, key)
-                rec = getattr(self, "_tl", None)
+                rec = tl._recorders.get(self.t)
                 if rec is not None:
                     rec.pushes[key].append(rec.op or ("start", ""))
                 return out
@@ -741,7 +761,7 @@ class Timeline:
 
         def poll(orig: Callable) -> Callable:
             def f(self: Any, key: tuple, mask: int) -> None:
-                rec = getattr(self, "_tl", None)
+                rec = tl._recorders.get(self.t)
                 if rec is None or rec.finished:
                     return orig(self, key, mask)
                 q, ops = self._q[key], rec.pushes[key]
@@ -775,7 +795,7 @@ class Timeline:
                 orig(self, *a, **kw)
                 hit = tl._words.get(id(words))
                 if hit is not None and hit[0]() is words:
-                    self._timeline = hit[1:]
+                    tl._links[self] = hit[1:]
                     tl._register(self.words, *hit[1:])
             return f
 
@@ -899,7 +919,7 @@ class Timeline:
         dev = next((d for d in self.devices if d.op is op), None)
         if dev is not None:
             return dev.designs()[0]
-        prog = getattr(op, "_program", None)
+        prog = op.program
         return coredump.Design(os.path.dirname(prog.insts_path)) if prog is not None else None
 
     def _last_design(self) -> coredump.Design | None:
@@ -931,7 +951,7 @@ class Timeline:
     # -- dispatches
     def _collect(self, dev: overlay.OverlayDevice, transaction: Any) -> None:
         """Read the counters of a dispatch that ended (one of a known kind)."""
-        link: tuple[Shape, Layout] | None = getattr(transaction, "_timeline", None)
+        link = self._links.get(transaction)
         if link is None:
             return
         shape, layout = link
@@ -1051,10 +1071,9 @@ class Timeline:
             out += [f"{n} [{a:#x}, {b:#x})" for a, b, n in sorted(hits)]
         return out
 
-    def report(self, out: Any = None) -> None:
+    def report(self, out: Any) -> None:
         """Print the summary's busiest kinds (``--top``; one builder's kinds numbered in the order they were built, with
-        their segments), and write it as JSON (``--json``)."""
-        out = out or sys.stdout
+        their segments) to ``out``, and write it as JSON (``--json``)."""
         mhz = self.args.mhz
         summary = self.summary()
         if self.args.json:

@@ -2,12 +2,13 @@
 ``Capabilities``); ``load`` puts it on the NPU (``npu_model.NpuModel``)."""
 
 import functools
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from artlite.gguf_model import GGUFFile
 
+from . import structured
 from .detokenizer import Marks, Tokenizer
 from .npu_model import NpuModel
 from .sampling import Sampling
@@ -25,6 +26,11 @@ def media_parts(*, images: Sequence[object] = (), videos: Sequence[object] = (),
     their bytes)."""
     return [{"type": "image", "image": im} for im in images] + [{"type": "video", "video": v} for v in videos] + \
         [{"type": "audio", "audio": a} for a in audio]
+
+
+def message_parts(messages: list[dict[str, object]]) -> list[dict[str, object]]:
+    """The parts of the messages whose content is a list of them, in their order."""
+    return [p for m in messages if isinstance(m.get("content"), list) for p in m["content"] if isinstance(p, dict)]
 
 
 def check_tower(mmproj: str, config: Any, supported: tuple[str, ...], *, what: str, hidden: int) -> None:
@@ -97,7 +103,7 @@ class Model:
     transcript_tokens = (64, 8)  # a transcription's tokens at most by default: this many, and these per second of audio
     media: tuple[str, ...] = ()  # what the file takes with no mmproj (a built-in tower: "audio"), for a server's listing
     gguf: GGUFFile  # the model file
-    cfg: Any  # its configuration (``artlite.model_config``)
+    cfg: Any = None  # its configuration (``artlite.model_config``)
     tokenizer: Tokenizer
     eos_token_ids: tuple[int, ...] | set[int]
     _npu: NpuModel | None = None  # (the model on the NPU, once ``load``ed)
@@ -106,6 +112,14 @@ class Model:
     def marks(self) -> Marks:
         """``markers`` as the parsers of the generated text take them (``detokenizer.Marks``)."""
         return Marks(self.tokenizer, self.markers)
+
+    def vocab(self) -> structured.Vocab:
+        """The model's tokens for structured output (``structured.vocab``: built on the first call). ValueError: a
+        tokenizer without them."""
+        if not hasattr(self.tokenizer, "vocabulary"):
+            raise ValueError("structured output is not supported by this model's tokenizer")
+        return structured.vocab(self.tokenizer, int(getattr(self.cfg, "vocab_size", 0)), sorted(self.eos_token_ids),
+                                markers=list(self.marks.ids))
 
     @property
     def capabilities(self) -> Capabilities:
@@ -119,7 +133,7 @@ class Model:
 
     def chat(self, messages: list[dict[str, object]], *, think: bool = False,
              tools: list[dict[str, object]] | None = None, preserve: bool = False,
-             variables: dict[str, object] | None = None) -> list[int]:
+             variables: dict[str, object] | None = None) -> list[int] | Tokens:
         """Token ids of a conversation through the chat template (``chat_template``, else the file's), up to the
         assistant's turn (``think``: let it think first; otherwise an empty thought where the template has one;
         ``tools``: the functions it may call, ``chat_template``; ``preserve``: the earlier answers keep their thoughts,
@@ -127,7 +141,31 @@ class Model:
         own: ``reasoning_effort``, ``bos_token``, ...). A message's content may be a list of parts:
         ``{"type": "text", "text": ...}``, ``{"type": "image", "image": a file, its bytes or a PIL image}`` (a model
         with ``vision``: its prompt then a sequence of ids and embedding rows; the encoder runs on the NPU)."""
+        text = self.chat_text(messages, think=think, tools=tools, preserve=preserve, variables=variables)
+        return self.chat_ids(text, messages)
+
+    def chat_text(self, messages: list[dict[str, object]], *, think: bool = False,
+                  tools: list[dict[str, object]] | None = None, preserve: bool = False,
+                  variables: dict[str, object] | None = None) -> str:
+        """The chat template's text of a conversation up to the assistant's turn (``chat``'s arguments)."""
         raise NotImplementedError
+
+    def chat_ids(self, text: str, messages: list[dict[str, object]]) -> list[int] | Tokens:
+        """Token ids of ``chat_text``'s text of ``messages``, its media in their places."""
+        return self.tokenizer.encode(text)
+
+    def image_ids(self, text: str, messages: list[dict[str, object]],
+                  image_prompt: Callable[..., Tokens] | None) -> list[int] | Tokens:
+        """``chat_ids`` of a model whose image parts go where ``image_prompt`` (its vision side's, with ``vision``) puts
+        them."""
+        images = [p["image"] for p in message_parts(messages) if p.get("type") == "image"]
+        if not images:
+            return self.tokenizer.encode(text)
+        if self.vision is None:
+            raise ValueError(f"{self.name}: images need its vision encoder (an mmproj file)")
+        seq = image_prompt(text, images, self.tokenizer.encode, self.vision.sequence)
+        self.vision_ran()
+        return seq
 
     def transcription(self, clips: Sequence[dict[str, object]], *, language: str = "", prompt: str = ""
                       ) -> list[list[dict[str, object]]]:

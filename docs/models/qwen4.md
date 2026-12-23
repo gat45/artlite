@@ -12,9 +12,17 @@ with a full-attention layer every fourth, an FFN of 256 experts of which 8 run p
 - sparse attention (QSA): past 2051 positions each query attends to the 512 blocks of 4 positions that an indexer
   selects, and to its own latest block.
 
-The architecture, the tokenizer and the chat template are read from the file's metadata. Running it:
-[artlite-cli](../cli.md), [artlite-server](../server.md); `--think` lets the model think (default: an empty thought);
-default sampling: the file's (`general.sampling.*`).
+Running it: [artlite-cli](../cli.md), [artlite-server](../server.md); `--think` lets the model think (default: an empty
+thought); default sampling: the file's (`general.sampling.*`).
+
+## Speed
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/charts/qwen4-35b-a3b-dark.svg">
+  <img alt="Qwen4 35B-A3B: decode and prefill speed in tokens/s after a 1k- and a 32k-token prompt, a bar per file and drafter, FastFlowLM's under the comparable file" src="../images/charts/qwen4-35b-a3b.svg">
+</picture>
+
+How it is measured: [Benchmark methodology](../methodology.md).
 
 ## Model files
 
@@ -116,6 +124,11 @@ Either drafter also takes draft tokens from the prompt where the text repeats it
 
 ## Images
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/charts/qwen4-image-dark.svg">
+  <img alt="Seconds from an image question to the first token on Qwen4 35B-A3B, for a photo at 720p, 1080p, 2K and 4K: Artlite and FastFlowLM" src="../images/charts/qwen4-image.svg">
+</picture>
+
 With its mmproj (`--mmproj`, unsloth's `mmproj-BF16.gguf`) Qwen4 takes images through the Qwen3-VL vision encoder
 ([qwen35](qwen35.md#images-qwen35--36--38-qwen4)); an image's tokens enter the n-gram hash as its image token, as in
 llama.cpp. An image of more than 4096 tokens is resized under that bound first: through artlite-server a question
@@ -133,12 +146,12 @@ at 1K and 14.2 at 32K, prefill 389-414 tokens/s, no drafter). Artlite runs the G
 in a cgroup of 16 GiB (below) it decodes as fast without a drafter and prefills 8K to 64K prompts 2.6-3.4x as fast.
 
 UD-IQ4_XS at 128 of 256 slots: 11.5 GB of weights instead of 20.1; loaded, the process holds 14.5 GB instead of 22.8
-for a 1K prompt and 15.9 instead of 25.4 for a 32K one (a prompt adds the file pages it reads: reclaimable); decode 18.8
-tokens/s at 1K instead of 21.3 and 17.6 at 32K instead of 20.0. A prompt of 8K tokens or more takes about as long as
+for a 1K prompt and 15.9 instead of 25.4 for a 32K one (a prompt adds the file pages it reads: reclaimable); decode 20.3
+tokens/s at 1K instead of 21.2 and 19.3 at 32K instead of 19.9. A prompt of 8K tokens or more takes about as long as
 with all experts in memory (8K: 5.6 s; 32K: 24.5 s instead of 24.4), shorter ones 1.1-1.25x as long (1K: 1.15 s
-instead of 1.05); the first prompt after loading also fills the slots (1K: 1.4 s). With a drafter: 28.4 tokens/s at 1K
-with the MTP block instead of 31.8 (15.3 GB instead of 24.2), 25.3 with the DFlash2 drafter instead of 27.6 (15.9 GB);
-on chat prompts (math, thinking, CSV) 44-54 tokens/s with DFlash2, 36-38 with MTP.
+instead of 1.05); the first prompt after loading also fills the slots (1K: 1.4 s). With a drafter: 29.9 tokens/s at 1K
+with the MTP block instead of 31.9 (15.3 GB instead of 24.2), 26.5 with the DFlash2 drafter instead of 27.5 (15.9 GB);
+on chat prompts (math, thinking, CSV) 44-54 tokens/s with DFlash2, 37-39 with MTP.
 
 In a cgroup of 16 GiB with the model file not cached (the slots fitted, essay prompts, 256 greedy tokens):
 

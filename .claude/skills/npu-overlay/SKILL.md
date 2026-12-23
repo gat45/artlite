@@ -1,6 +1,6 @@
 ---
 name: npu-overlay
-description: Host-built transactions of Artlite's overlays, the static designs that the host drives with a transaction per dispatch (the decode overlays' overlay.Sequence, the vision overlay's vision.seq, the DiT overlay's dit.seq.DitSeq), and new ops or command kinds on them. Load it before adding an op, a command kind or a dispatch layout to an overlay, before sizing an overlay model's programs, caches and buffers, and when a dispatch hangs (TDR, TIMEOUT state 8), deadlocks only at some sizes, returns partly stale or wrong output, or fails on XRT or on a small device heap. Covers the checks to run on paper and on the host before the first NPU run (L1, memtile, page room, BD counts and fields, iteration steps, tasks per queue, dispatch time, the device heap, XRT's 5 buffers, the whole shape range), push order and queue deadlocks, fences between dependent ops, BD reuse and Iteration_Current, size-1 walks that kill the firmware, tokens versus status polls, coherence, the tests that catch these failures, and finding the op of a hung or wrong dispatch (the npu-debugging skill has the general method).
+description: Host-built transactions of Artlite's overlays (decode, vision, DiT) and new ops or command kinds on them. Load before adding an op or dispatch layout or sizing an overlay model's programs and buffers, and when a dispatch hangs, deadlocks at some sizes, returns stale or wrong output, or fails on XRT.
 ---
 
 # Overlays: host-built transactions
@@ -17,7 +17,7 @@ memtile BDs, the task pushes and the waits. Three sequencers build them:
 Every rule below was broken by a new op at least once, and most of the failures appear only at some sizes or behind
 another op. A first test that passes proves little; the checks in sections 1 and 3 catch what it misses.
 
-Related: aie2p-coding section 8 (BD fields, walks and limits), aie-kernel-perf-optimization
+Related: `aie2p-coding` `reference/dma.md` (BD fields, walks and limits), aie-kernel-perf-optimization
 `reference/data-movement.md` "Task queues and transactions" (what tasks, waits and boundaries cost), `docs/paging.md`
 (code pages), `docs/design.md` "Driver behaviour" (device heap, contexts, suspend).
 
@@ -105,9 +105,19 @@ Related: aie2p-coding section 8 (BD fields, walks and limits), aie-kernel-perf-o
   is two phases, `decode.hc`'s Engram combine).
 - **A dispatch ends with every task it queued complete**: the next one rewrites the BDs from its start, and a task
   still queued would run with its words.
+- **A step that needs the host midway** (a routing that names experts no slot holds) waits inside its dispatch
+  (`moe.mailbox`): each shim streams a line of DDR into its own TileControl, and the line's words push the channel's
+  next task, another read or, once the host has changed one word, the tasks held back. A dispatch per answer costs more
+  and on Windows loads the code pages again each time. Three rules:
+  - the wait ends by itself (a list in DDR whose last entry goes on), well inside the hang detection, and what the
+    array then reads is valid memory;
+  - the host sums the time the array may have waited; past its own, shorter bound the step does not count and runs
+    again, so its state is double-buffered or put back;
+  - until its last answer the host makes no call that waits for the running dispatch: another submit, or an unmap of
+    memory the NPU reads (the driver waits for every running job).
 - **Tokens versus polls**: a memtile channel's task-complete tokens reach the firmware only if the design's (never
   run) runtime sequence awaits a task on that channel (`wait=True`): aiecc routes them for those alone, and a sync on
-  another channel's token waits forever (`vision.design`, `decode.design`'s window probe). Wait for a channel by
+  another channel's token waits forever (`vision.array`, `decode.design`'s window probe). Wait for a channel by
   polling its status register rather than by a token: the hangs that killed the firmware waited on tokens, while TDRs
   inside polls have recovered. A task carries a token only where a wait uses it (one wait on a channel's last task
   covers the others; `Txn.set_token` patches the push). A wait takes the channel's next token, whichever task issued
@@ -118,15 +128,14 @@ Related: aie2p-coding section 8 (BD fields, walks and limits), aie-kernel-perf-o
 - **Memtile walks**: give a contiguous walk as a linear BD and drop dimensions of size 1 (`vision.ops.common.dims`,
   `dit.gemm.mdims`; `dit.seq.check_mem_bd` refuses them). The same contiguous transfers as dims
   (`[(288, 1), (6, 288)]` with an iteration, `[(288, 1), (6, 288), (4, 1728)]`) hung the DMA and left the NPU's
-  firmware dead (`smu cmd 4 failed`, `Access power failed` in dmesg: a reboot; a PCI remove and rescan of the device
-  may recover it); as linear BDs they run.
+  firmware dead (`smu cmd 4 failed`, `Access power failed` in dmesg: only a reboot recovers); as linear BDs they run.
 - **BD reuse and iteration state**: a memtile BD's `Iteration_Current` advances each time the BD loads, and only a
-  write resets it (aie2p-coding section 8). A BD reused because its words match starts at the step where its last
-  task stopped. A sequencer that reuses BDs tracks each BD's step and rewrites one whose step differs
+  write resets it (aie2p-coding `reference/dma.md`). A BD reused because its words match starts at the step where its
+  last task stopped. A sequencer that reuses BDs tracks each BD's step and rewrites one whose step differs
   (`DitSeq._mem_bds`; the library assembler rewrites every BD with an iteration). The output is wrong only at sizes
   where a BD is reused at another step (of the VAE's test sizes, 832x1248 alone).
 - **Addresses**: shim BDs carry final addresses (paddr + 0x80000000), and a patch of a BD's address keeps its packet
-  bits (aie2p-coding section 8). AxQoS stays 0 (AGENTS.md).
+  bits (aie2p-coding `reference/dma.md`). AxQoS stays 0 (AGENTS.md).
 - **Coherence**: host writes reach the NPU through a clflush before the dispatch (`OverlayDevice.flush`) or
   `memory::stream_copy`; NPU writes are fetched before the host reads them (`docs/development.md` "NPU pitfalls").
 - **State across dispatches**: the cores' positions in their streams persist across dispatches (`vision.seq`'s NOP
@@ -146,6 +155,11 @@ Related: aie2p-coding section 8 (BD fields, walks and limits), aie-kernel-perf-o
 - Balance checks cannot see a push-order deadlock. Replay the transaction's pushes, waits and lock handovers against
   queues of 4 and cores that consume their objects in order: a wait that no earlier task can satisfy is a deadlock.
   Replay at the size with the most tasks per channel, not at the test shapes.
+- A DiT dispatch issues an op once per state of the sequencer and replays its words elsewhere (`dit.pieces`: a 1024²
+  step's program in 0.3 s instead of 4). So an op's `issue` takes everything from the op's fields, its keywords and
+  `DitSeq`'s state, its addresses go to shim BDs only (as base + offset), a keyword that is no address is in
+  `device.VALUES`, and a new field of `DitSeq` that changes later words belongs in `DitSeq.state` and `load`.
+  `tests/dit/test_pieces.py` compares replayed and issued words: add a new op to its sequences.
 - Never run a new pattern of host-built memtile BDs on the NPU before these checks: a hung memtile DMA can need a
   reboot.
 

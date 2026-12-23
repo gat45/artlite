@@ -70,6 +70,7 @@ class NpuGemma(OverlayModel):
     STEP_COST = (1.0, 1.03, 1.07, 1.09)  # (E4B Q4_0 at 1K)
     P_CACHE = 1024  # tokens whose per-layer projections are kept (21 KB each: ``steps``)
     LANE_SHARED = (*OverlayModel.LANE_SHARED, "gguf", "host", "capacity", "_p", "_p_lock")
+    capacity = 0  # (the requested positions: the overlay's caches round them up)
     LANE_OWN = (*OverlayModel.LANE_OWN, "_h", "_resid")
     _h: np.ndarray | None = None  # the hidden state a draft continues from (``hidden_state``)
     # (a drafter: the residual streams (S, hidden) after the last layer of the lane's last step with logits)
@@ -125,9 +126,7 @@ class NpuGemma(OverlayModel):
     def describe(self) -> str:
         ov = self.overlay
         d = f", drafter {os.path.basename(self.drafter.gguf.path)}" if self.drafter is not None else ""
-        kv = f"{ov.sizes['KV'] / 1e6:.0f} MB of KV cache"
-        return (f"{ov.image.streamed_bytes() / 1e9:.2f} GB of weights, "
-                f"{kv if ov.sequences == 1 else f'{ov.sequences} sequences of {kv} each'} "
+        return (f"{ov.image.streamed_bytes() / 1e9:.2f} GB of weights, {self._kv_phrase()} "
                 f"({self.capacity} positions){d}")
 
     def reset(self) -> None:
@@ -312,17 +311,17 @@ class Gemma(Model):
         self.drafter = None if kind == "none" else draft_model or ""  # (``NpuGemma``'s)
         self.gguf = open_weights(path)
         self.tokenizer = GemmaTokenizer(self.gguf)
-        self.eos_token_ids = GemmaConfig.from_gguf(self.gguf).eos_token_ids
+        self.cfg = GemmaConfig.from_gguf(self.gguf)
+        self.eos_token_ids = self.cfg.eos_token_ids
 
     def encode(self, text: str) -> list[int]:
         return self.tokenizer.encode(text, add_bos=True)
 
-    def chat(self, messages: list[dict[str, object]], *, think: bool = False,
-             tools: list[dict[str, object]] | None = None, preserve: bool = False,
-             variables: dict[str, object] | None = None) -> list[int]:
-        return self.tokenizer.encode(chat_prompt(self.gguf, messages, enable_thinking=think, tools=tools,
-                                                 preserve_thinking=preserve, template=self.chat_template,
-                                                 **(variables or {})))
+    def chat_text(self, messages: list[dict[str, object]], *, think: bool = False,
+                  tools: list[dict[str, object]] | None = None, preserve: bool = False,
+                  variables: dict[str, object] | None = None) -> str:
+        return chat_prompt(self.gguf, messages, enable_thinking=think, tools=tools, preserve_thinking=preserve,
+                           template=self.chat_template, **(variables or {}))
 
     def sampling(self, *, think: bool = False) -> Sampling:
         return Sampling(temp=1.0, top_k=64, top_p=0.95)  # (the model card's)

@@ -29,6 +29,13 @@ II.
 | a row per page | the NPU translates every page a DMA row touches. Rows on separate pages (stride >= 4 KB) run at ~45-60 M rows/s in total on Windows, which maps system memory for the NPU in 4 KB pages: the skewed 256 B gather reaches 14-16 GB/s, and 128 B write rows 5-6 GB/s (Halo with transparent huge pages off: 95-170 M rows/s, 29.3 / 12.2 GB/s). Linux host buffers of 2 MB and larger use 2 MB pages (`Device.alloc_host_buffer`); a streaming read over 4 KB pages loses little (Windows Krackan: 81 vs. 97 GB/s read). Rows sharing a page are free once its translation is cached (one cache shared by all channels: 512-1024 pages on Halo), but back-to-back row writes to an uncached page each pay a translation miss (8 rows of 128 B per page: 406 M rows/s read, 251 M rows/s written; revisiting 8 pages per channel: 433 / 434 M rows/s; `artlite-probe --pages`) |
 | BD fields | 64 B bursts lose 16%, bursts >= 128 B run at the full rate; AxCACHE 0 halves the rate (Artlite uses 512 B bursts and AxCACHE 2) |
 
+Pages beyond that row: rows 64 KB apart (each row's page-table entry on another line of the page table) cost more than
+rows 4 KB apart (95 vs. 146 M 128-byte write rows/s on Halo with 4 KB pages). A 1024-token Llama 3.2 1B Q4_K_M prefill
+chunk visits 7.5 M pages: GEMM outputs 3.1 M, weights 1.9 M, the norms' and attention preps' reads 1.1 M, GEMM inputs
+0.6 M, gate/up and the other outputs 0.7 M. The prefill's short rows (128-576 B at strides of several KB) pay this
+cost, most of its gap on Windows; longer contiguous rows would avoid it. 2 MB pages from the Windows driver are
+requested in amd/xdna-driver#1817.
+
 On Strix Halo, all shims' DDR traffic goes through a single port to the Infinity Fabric at 32 B per array cycle (31.7 B
 measured at 800, 1267 and 1810 MHz). The limit is not the fabric or memory clocks, not address translation (a stream
 runs at the same rate on 4 KB and 2 MB pages; for rows on separate pages, see above), and not latency. Gathers of rows
@@ -92,21 +99,20 @@ The NPU path has no system cache: reuse distance is irrelevant, and every re-rea
   `core.shift_masks(joined)`), and the per-image statistics are summed (the GroupNorm apply's `C_JOIN`).
 - **Tokens per weight pass**: a weight-streaming GEMM re-reads all weights once per token chunk (raising GemmQ from 32
   to 64 tokens per core row cut GEMM time by 15-26%); L1 bounds the tokens per pass. This helps only where the stream is
-  the bottleneck: the vision overlay's m-64 GEMMs are core-bound (an fp32-C MAC call takes 1006 cycles per k-tile vs.
-  ~930 cycles of B stream, and with the MAC compiled out an op still takes 76% of its time), and a second fp32 C tile
-  does not fit in their L1 (rejected.md).
+  the bottleneck: the vision overlay's m-64 GEMMs take about as long for a k-tile's MAC as for its B stream (~900
+  cycles), and a second fp32 C tile does not fit in their L1 (rejected.md).
 - **Queries per pass over a KV cache**: a flash attention re-reads its KV head's history once per query block. In Llama
   3B prefill, 32-query blocks were DMA-bound on the re-reads (12.09 of 12.16 ms with the compute compiled out); 64-query
   blocks, with each of the 4 core rows taking 16 queries of the column's 3 heads, halved the re-reads: -25%, after which
   the attention was compute-bound.
 - **A sliding window from the memory tile** (`prefill.attn.AttnOperator(ring=)`): the Llama path's packed attention
   re-read its window of 9 cache groups from DDR on every pass, at the port rate. When each column's memory tile holds
-  the history and a ring of the last W + 1 groups, sent whole on every pass (runtime memtile tasks: aie2p-coding section
-  8), each group is read once, and the cores skip the slots outside their window. The attention then becomes core-bound
-  rather than byte-bound (Qwen3-Reranker-0.6B, 4096 tokens: 3.25 -> 2.45 ms per layer on random data vs. ~1.9 ms by
-  bytes): a key chunk that the cores skip still crosses their input channel at 8 B/cycle and, through two-deep FIFOs,
-  does not overlap their compute. Send as few skipped objects as the static program allows (putting the chunk's first
-  group in the ring rather than in the always-sent history saves 0.1 ms per layer).
+  the history and a ring of the last W + 1 groups, sent whole on every pass (runtime memtile tasks: aie2p-coding
+  `reference/dma.md`), each group is read once, and the cores skip the slots outside their window. The attention then
+  becomes core-bound rather than byte-bound (Qwen3-Reranker-0.6B, 4096 tokens: 3.25 -> 2.45 ms per layer on random data
+  vs. ~1.9 ms by bytes): a key chunk that the cores skip still crosses their input channel at 8 B/cycle and, through
+  two-deep FIFOs, does not overlap their compute. Send as few skipped objects as the static program allows (putting the
+  chunk's first group in the ring rather than in the always-sent history saves 0.1 ms per layer).
 - **Every column reads every input** (the decode overlays): a phase's input goes to all 8 columns, each through a
   separate shim, which means 8 copies through the single port and 8 fill tasks at every phase boundary. A phase's input
   is on the critical path (its tiles wait for it), so read only the step's slots (`decode.protocol.packed_slots`; the
@@ -183,7 +189,8 @@ The NPU path has no system cache: reuse distance is irrelevant, and every re-rea
   chunks have a few dozen valid rows) moved its padding rows through DDR along with the valid ones. At 1024 tokens, rows
   made up 44% of the expert GEMMs' DDR bytes, ~80% of them padding, and the down projection's Q4_K chunks ran at the
   combined read + write ceiling (~76 GB/s). Per 64-row strip, the control stream sends either the strip or a marker
-  panel (finish-on-TLAST, aie2p-coding section 8); the cores skip the marker strips' outputs, row 0's outputs go
+  panel (finish-on-TLAST, aie2p-coding `reference/dma.md`); the cores skip the marker strips' outputs,
+  row 0's outputs go
   straight to the shim, and rows 1 and 2's are joined. Chunks of 1024 / 2048 tokens: -14% / -7%, bit-identical.
 - **Read each byte of a tile once.** A gather of fixed-size units wastes the rest of a unit when a part is smaller:
   Gemma's 512-column Q4_0 tiles have a 1 KB header, read as a 4 KB slice-sized unit per K chunk (1.33x the tile bytes).
@@ -214,7 +221,7 @@ The NPU path has no system cache: reuse distance is irrelevant, and every re-rea
 ## Streams, FIFOs and BDs
 
 For what builds and what hangs (walks, links, pool sizes, BD counts and fields, shim BD iteration, runtime lengths and
-offsets), see aie2p-coding section 8. For speed:
+offsets), see aie2p-coding `reference/dma.md`. For speed:
 
 - **Broadcast consumers run in lockstep**: an object is released only when all consumers have released it. The slowest
   core paces the row, so balance the work per core. A path that one core takes rarely still stalls the cores that share
@@ -339,14 +346,14 @@ tokens, coherence) is in the **npu-overlay** skill. What it costs:
   device, so pin the static design's memtile BD ids (`Bd(bd_id=)`): variants of a design must configure identically.
 - **A ConfigureOp's single writes cost as much as its program memory.** aiecc's expansion writes, per core, every lock
   value (0 after the reset), the DMA channels' and the core's reset pulses, and each stream switch port individually:
-  ~2500 operations for a 32-core design. `program._prune` drops what the PDI load's array reset already holds and writes
-  a tile's ports as one blockwrite per range (Llama 3B chunk of 1024 tokens: 512K -> 222K configuration operations,
-  362 -> 341 ms, bit-identical). `fused.ctrlpkt` sends each core's program and data memory, and each core's and
-  memtile's BDs, locks and DMA channels (including start queues, in order), as control packets. Per column, the shim
-  DMA streams them up a route set up after the reset (a packet is split at each tile: its id goes to TileControl, the
-  rest North), a marker word is polled, and the route's ports are then overwritten with the design's ports (a 24-core
-  GEMM: 854 -> 306 operations; Llama 1B chunk of 128 tokens: 43 -> 31 ms; Gemma / Qwen chat TTFT: -20%). A slave port
-  has 4 slots: match the ids above by a differing bit rather than one slot each. Firmware PDI loads
+  ~2500 operations for a 32-core design. `fused.prune.prune` drops what the PDI load's array reset
+  already holds and writes a tile's ports as one blockwrite per range (Llama 3B chunk of 1024 tokens: 512K -> 222K
+  configuration operations, 362 -> 341 ms, bit-identical). `fused.ctrlpkt` sends each core's program and data memory,
+  and each core's and memtile's BDs, locks and DMA channels (including start queues, in order), as control packets. Per
+  column, the shim DMA streams them up a route set up after the reset (a packet is split at each tile: its id goes to
+  TileControl, the rest North), a marker word is polled, and the route's ports are then overwritten with the design's
+  ports (a 24-core GEMM: 854 -> 306 operations; Llama 1B chunk of 128 tokens: 43 -> 31 ms; Gemma / Qwen chat TTFT:
+  -20%). A slave port has 4 slots: match the ids above by a differing bit rather than one slot each. Firmware PDI loads
   (`expand_load_pdis=False`) are slower: +1.1 ms per switch.
 - **Write only what changes a register: the host knows the array's state.** Consecutive designs leave most stream
   switch ports, slots, the shim's mux and the loader's BDs as the next one writes them, so the assembler drops the writes

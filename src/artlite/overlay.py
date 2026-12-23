@@ -36,7 +36,7 @@ from typing import Any, ClassVar, Protocol
 
 import numpy as np
 
-from . import _native, backend, coredump, parallel_compile, portable, txn
+from . import _native, admission, backend, coredump, planning, portable, txn
 from ._native import Buffer, Device, DispatchError, HeapFullError
 
 SPIN_MARGIN_US = 1000  # a transaction's spin starts this long before its shortest recent duration
@@ -81,20 +81,15 @@ class OverlayOperator(Protocol):
 
     ENDPOINTS: ClassVar[dict[str, tuple[int, int]]]
     BD_BASE: ClassVar[dict[str, int]]
+    BD_COUNT: ClassVar[dict[str, int]]  # (``Sequence``'s, as ``BD_BASE``; empty unless a design sets them, with PACKET)
+    PACKET: ClassVar[dict[str, int]]
 
     def compile(self, device: object = None) -> object: ...
 
     def check_endpoints(self, insts: np.ndarray) -> None: ...
 
 
-class CutHost(Protocol):
-    """The host's work at the cuts of a transaction in parts (``txn.Txn.cut``; ``OverlayDevice.cuts``): ``begin``
-    before its first part is dispatched, ``cut(k)`` before part k + 1 is (part k runs meanwhile: a part queued behind
-    it once ``cut`` returns; ``moe.pool.Cuts``)."""
-
-    def begin(self) -> None: ...
-
-    def cut(self, k: int) -> None: ...
+ARRAY = "A"  # (the stream whose tasks the array pushes too, ``Sequence.device_task``: the decode designs' "A")
 
 
 class Sequence:
@@ -119,8 +114,8 @@ class Sequence:
         self.op = op
         self.txn = txn.Txn()
         self.inputs = inputs
-        self._bd_count: dict[str, int] = getattr(op, "BD_COUNT", {})
-        self._packet: dict[str, int] = getattr(op, "PACKET", {})
+        self._bd_count = op.BD_COUNT
+        self._packet = op.PACKET
         self._next_bd: dict[tuple[int, str], int] = {}
         self._controlled: set[tuple[int, int, int]] = set()
         # per channel the push ops not waited for (None: a task the array pushed)
@@ -197,11 +192,10 @@ class Sequence:
             del queued[:i + 1]
             self.txn.sync(col=col, direction=direction, channel=channel)
 
-    def mem_task(self, col: int, direction: int, channel: int, bds: tuple[int, ...], words: list[int],
-                 repeat: int = 1) -> int:
+    def mem_task(self, col: int, direction: int, channel: int, bds: tuple[int, ...], words: list[int]) -> int:
         """A memtile task: its BD's words (``txn.mem_bd_words``) written at the next BD of ``bds`` (a pool the design
         leaves the channel: a BD is rewritten once the task that last ran it completed, so a channel queues at most as
-        many tasks as its pool has BDs), pushed on the channel ``repeat`` times. Returns the push's operation number."""
+        many tasks as its pool has BDs), pushed on the channel. Returns the push's operation number."""
         key = (col, direction, channel)
         if key not in self._mem_ctl:
             self.txn.mem_token_controller(col, direction, channel)
@@ -214,7 +208,7 @@ class Sequence:
         self._mem_next[key] = k + 1
         bd = bds[k % len(bds)]
         self.txn.mem_bd(col, bd, words)
-        push = self.txn.mem_push(col, direction, channel, bd, repeat=repeat)
+        push = self.txn.mem_push(col, direction, channel, bd)
         q.append(push)
         return push
 
@@ -231,22 +225,22 @@ class Sequence:
         for col, direction, channel in list(self._mem_queued):
             self.mem_sync(col, direction, channel)
 
-    def device_task(self, stream: str, col: int) -> None:
-        """A task of the stream that the array pushes (into the column's queue, without a token) after the transfers
-        issued so far; the queue keeps a slot for it."""
-        self._room(stream, col, lambda q: len(q) < txn.QUEUE_DEPTH)
-        self._queued.setdefault((col, stream), []).append(None)
+    def device_task(self, col: int) -> None:
+        """A task of stream ``ARRAY`` that the array pushes (into the column's queue, without a token) after the
+        transfers issued so far; the queue keeps a slot for it."""
+        self._room(ARRAY, col, lambda q: len(q) < txn.QUEUE_DEPTH)
+        self._queued.setdefault((col, ARRAY), []).append(None)
         self._array_tasks = True
 
-    def array_tasks(self, stream: str, col: int) -> int:
-        """The array's tasks of a column's stream not known complete (``device_task``, ``device_done``): a wait for a
-        later host task retires them."""
-        return self._queued.get((col, stream), []).count(None)
+    def array_tasks(self, col: int) -> int:
+        """The array's tasks of a column's stream ``ARRAY`` not known complete (``device_task``, ``device_done``): a
+        wait for a later host task retires them."""
+        return self._queued.get((col, ARRAY), []).count(None)
 
-    def device_done(self, stream: str, col: int) -> None:
-        """The array's tasks of the column's stream are complete (a sync waited for outputs that consumed them), and so
-        are the tasks queued before them: no wait for those."""
-        q = self._queued.get((col, stream), [])
+    def device_done(self, col: int) -> None:
+        """The array's tasks of the column's stream ``ARRAY`` are complete (a sync waited for outputs that consumed
+        them), and so are the tasks queued before them: no wait for those."""
+        q = self._queued.get((col, ARRAY), [])
         if None in q:
             del q[:len(q) - q[::-1].index(None)]
 
@@ -267,10 +261,10 @@ class Sequence:
                     self.txn.sync(col=cols[start], direction=direction, channel=channel, ncol=i - start)
                     start = i
 
-    def wait_fills(self, stream: str, cols: tuple[int, ...]) -> None:
-        """Wait for the columns' fills of a stream (a fill of another column may follow them into its memtile:
+    def wait_fills(self, cols: tuple[int, ...]) -> None:
+        """Wait for the columns' fills of stream ``ARRAY`` (a fill of another column may follow them into its memtile:
         a packet-switched stream's sources keep no order between them)."""
-        self._retire([stream], cols)
+        self._retire([ARRAY], cols)
 
     def sync(self, fills: bool = False) -> None:
         """Wait for the drains issued so far (a channel's last drain carries the token), and with ``fills`` for the
@@ -282,16 +276,27 @@ class Sequence:
         if fills:
             self._retire_mem()
 
-    def cut(self) -> None:
-        """End a part of the transaction (``txn.Txn.cut``): every task queued so far waited for (``sync(fills=True)``);
-        the next part runs as a dispatch of its own, so it writes its token controllers again. Cut where nothing is on
-        its way to the cores (after a sync on the drains of what the fills fed): in the clock-gated power modes a
-        dispatch's end loses or repeats words still on their way from a shim (the aie2p-coding skill), and an MoE step
-        cut while sdown's data was on its way rounded some values differently in every mode (``moe.steps``)."""
-        self.sync(fills=True)
-        self.txn.cut()
-        self._controlled.clear()
-        self._mem_ctl.clear()
+    def reserve(self, stream: str) -> None:
+        """The stream's last BD is the caller's from here on (``txn``'s ``shim_bd``): its transfers take the others."""
+        self._bd_count = self._bd_count | {stream: self._bd_count.get(stream, txn.QUEUE_DEPTH) - 1}
+
+    def restart(self, *streams: str, done: bool = False) -> None:
+        """The streams' next transfers take their first BDs again, in every column: all their tasks are complete, as the
+        waits so far show, or (``done``) the caller answers for them: a wait of its own, and no further transfer of the
+        streams before a wait that covers a task still queued."""
+        for key, queued in self._queued.items():
+            if key[1] in streams:
+                if done:
+                    queued.clear()
+                assert not queued, key
+                self._next_bd[key] = 0
+
+    def complete(self, stream: str, col: int, *, keep: int) -> tuple[int, ...]:
+        """Wait until all but the newest ``keep`` (2 at most) of a column's tasks of a stream are complete; those ones'
+        BDs."""
+        self._room(stream, col, lambda q: len(q) <= keep)
+        n, k = self._bd_count.get(stream, txn.QUEUE_DEPTH), self._next_bd.get((col, stream), 0)
+        return tuple(self.op.BD_BASE[stream] + (k - 1 - i) % n for i in range(min(keep, k)))
 
     def words(self) -> np.ndarray:
         assert not any(self._queued.values()) and not any(self._mem_queued.values()), \
@@ -307,32 +312,27 @@ class OverlayDevice:
 
     _last_prog: ClassVar[object] = None  # (the hardware context of this process's last overlay dispatch: ``set_prologue``)
     after: Callable[[], None] | None = None  # (run after each dispatch that ended: ``decode.pages``' ARTLITE_PAGE_CHECK)
-    # (the host's work at a transaction's cuts, ``txn.Txn.cut``: ``CutHost``; None: every part queued at ``submit``)
-    cuts: CutHost | None = None
 
     def __init__(self, op: OverlayOperator, *, device: object = None):
         """device: an ``artlite.Device`` to share (buffers of both designs, one per hardware context). An op that
         another OverlayDevice attached keeps its program: the devices' dispatches share its hardware context (a
         second context of the same design would make every switch between them a reconfiguration)."""
         self.op = op
-        if op._program is None or device is not None and getattr(op._program, "_device", None) is not device:
+        if op.program is None or device is not None and op.program.device is not device:
             op.compile(device=device)
-        prog = op._program
-        prog._ensure_loaded()
+        prog = op.program
+        prog.ensure_loaded()
         op.check_endpoints(np.fromfile(prog.insts_path, np.uint32))
-        self.device, self._prog = prog._device, prog
+        self.device, self._prog = prog.device, prog
         if backend.ADDRESSES_NEED_CONTEXT:
-            prog._kernel()
+            prog.kernel()
         self.buffers: dict[str, object] = {}
         # (names that stand for other buffers: a model's selected sequence's, ``decode.model.ModelOverlay.select``)
         self.alias: dict[str, str] = {}
         # (``submit``: the running one, its start, whether the prologue was queued ahead of it)
         self._submitted: tuple[Transaction | Streamed, float, bool] | None = None
-        self._rest: tuple[Buffer | None, tuple[tuple[int, int], ...]] = (None, ())  # (``cuts``: the parts left)
         self._prologue: Transaction | None = None
         self._stream: Buffer | None = None  # (the instruction buffer ``Streamed`` transactions run from: ``_staged``)
-        # (what the devices of one hardware context share: ``stale``)
-        self._shared: dict[str, bool] = vars(prog).setdefault("_overlay_shared", {"stale": False})
         self._turns = -1  # (``turn_foreign`` at the last dispatch)
         self._last = -IDLE_S  # (``portable.uptime`` at the last dispatch's end)
         self.pages: tuple[coredump.Pages, ...] = ()  # (``watch_pages``)
@@ -342,11 +342,16 @@ class OverlayDevice:
         """Whether the array may have lost the design's state since its prologue last ran (``set_prologue``): of the
         hardware context, so of every device on it (a model's overlay and its drafter's: either one's prologue brings
         the state back for both, and whoever ran another context marks one of them)."""
-        return self._shared["stale"]
+        return self._prog.overlay_stale
 
     @stale.setter
     def stale(self, value: bool) -> None:
-        self._shared["stale"] = value
+        self._prog.overlay_stale = value
+
+    @property
+    def work_dir(self) -> str:
+        """The compiled design's build directory."""
+        return os.path.dirname(self._prog.insts_path)
 
     def set_prologue(self, words: np.ndarray) -> None:
         """A transaction run before the next dispatch whenever the array may have lost the state the design keeps on it
@@ -367,12 +372,12 @@ class OverlayDevice:
 
     def designs(self) -> list[coredump.Design]:
         """What a hang's report names addresses by (``coredump.annotate``)."""
-        return [coredump.Design(os.path.dirname(self._prog.insts_path), pages=self.pages)]
+        return [coredump.Design(self.work_dir, pages=self.pages)]
 
-    def open(self) -> None:
-        """The hardware context now (else at the first dispatch): before a timed dispatch, as the first context of a
-        process wakes the NPU (~40 ms)."""
-        self._prog._kernel()
+    def open(self) -> Any:
+        """The hardware context's Kernel, the context created now if it is not yet (else at the first dispatch): before a
+        timed dispatch, as the first context of a process wakes the NPU (~40 ms)."""
+        return self._prog.kernel()
 
     def _fresh(self, kernel: Any, bufs: list[object]) -> bool:
         """Queue the prologue (in the NPU's turn, before a dispatch) when the array may have lost the design's state
@@ -458,17 +463,13 @@ class OverlayDevice:
     def address(self, name: str, offset: int = 0, *, own: bool = False) -> int:
         """Device address of a byte of a buffer (for ``Sequence.fill`` / ``drain``); ``own``: of the buffer of that
         name itself, whatever the name stands for (``alias``)."""
-        return txn.device_address(self.buffers[name] if own else self.named(name), offset, self._prog._ctx)
+        return txn.device_address(self.buffers[name] if own else self.named(name), offset, self._prog.context)
 
     def dispatch(self, transaction: Transaction) -> None:
         """Run a transaction; blocking. The DispatchError of a transaction the driver's hang detection stopped names
         the operations where the firmware was."""
-        if getattr(transaction, "parts", ()):  # (its parts: ``submit``, ``wait``)
-            self.submit(transaction)
-            self.wait()
-            return
         with npu_turn():
-            kernel, bufs = self._prog._kernel(), list(self.buffers.values())
+            kernel, bufs = self._prog.kernel(), list(self.buffers.values())
             queued = self._fresh(kernel, bufs)
             buffer, nbytes = self._staged(transaction)
             try:
@@ -488,23 +489,11 @@ class OverlayDevice:
         """Start a transaction and return: ``wait`` waits for it (the host prepares the next one meanwhile)."""
         assert self._submitted is None, "a transaction is running"
         with npu_turn():
-            kernel, bufs = self._prog._kernel(), list(self.buffers.values())
+            kernel, bufs = self._prog.kernel(), list(self.buffers.values())
             queued = self._fresh(kernel, bufs)
             buffer, nbytes = self._staged(transaction)
             t0 = time.perf_counter()
-            parts = getattr(transaction, "parts", ())
-            if not parts:
-                kernel.dispatch_async(buffer, bufs, instr_bytes=nbytes)
-            else:  # (``cuts``: the first part, the rest in ``wait``, each after the host's work at its cut, this
-                # process's turn held until the last one is queued: no other process's dispatch between them)
-                first = 1 if self.cuts is not None else len(parts)
-                if first < len(parts):
-                    self.cuts.begin()
-                for at, n in parts[:first]:
-                    kernel.dispatch_async(buffer, bufs, instr_bytes=n, instr_offset=at)
-                if first < len(parts):
-                    _native.turn_enter()  # (given back in ``wait``)
-                self._rest = (buffer, parts[first:])
+            kernel.dispatch_async(buffer, bufs, instr_bytes=nbytes)
             self._submitted = (transaction, t0, queued)
 
     def transaction(self, words: np.ndarray) -> Transaction | Streamed:
@@ -542,25 +531,7 @@ class OverlayDevice:
         transaction, t0, queued = self._submitted
         self._submitted = None
         try:
-            spin = transaction.spin_after_us()
-            buffer, rest = self._rest
-            self._rest = (None, ())
-            if rest:  # (``cuts``: part k + 1 queued behind the running part k once the host's work at cut k is done)
-                spin = 0
-                kernel, bufs = self._prog._kernel(), list(self.buffers.values())
-                try:
-                    for k, (at, n) in enumerate(rest):
-                        self.cuts.cut(k)
-                        queued |= self._fresh(kernel, bufs)  # (Windows' other contexts: the prologue before each part)
-                        kernel.dispatch_async(buffer, bufs, instr_bytes=n, instr_offset=at)
-                except BaseException:  # (a step left halfway: its dispatched parts end, the array's state is unknown)
-                    self.stale = True
-                    with contextlib.suppress(DispatchError):
-                        kernel.dispatch_wait()
-                    raise
-                finally:
-                    _native.turn_leave()
-            self._prog._kernel().dispatch_wait(spin_after_us=spin, spin_cpu=irq_cpu())
+            self._prog.kernel().dispatch_wait(spin_after_us=transaction.spin_after_us(), spin_cpu=irq_cpu())
             transaction.durations.append(time.perf_counter() - t0)
         except DispatchError as e:
             self._failed(e, transaction, queued)
@@ -573,7 +544,7 @@ class OverlayDevice:
     def read_word(self, col: int, row: int, address: int) -> int:
         """A word of a tile's memory or registers (``address`` in the tile's space: a core's data at 0 to 0xFFFF), read
         by the driver: Linux's ``amdxdna`` out of tree only (else NotImplementedError)."""
-        return self._prog._ctx.read_aie_reg(col, row, address) & 0xFFFFFFFF
+        return self._prog.context.read_aie_reg(col, row, address) & 0xFFFFFFFF
 
     def _failed(self, e: DispatchError, transaction: Transaction, queued: bool) -> None:
         """A dispatch failed: the array's state is unknown from here on (``stale``), and e's notes say where the
@@ -705,15 +676,6 @@ class Transactions:
         self._kept.clear()
 
 
-def _parts(words: np.ndarray) -> tuple[tuple[int, int], ...]:
-    """(byte offset, bytes) of each part of a transaction in parts (``txn.Txn.cut``); () for one never cut."""
-    try:
-        ps = txn.parts(words)
-    except (ValueError, IndexError):  # (a control program that is no host-built transaction: one dispatch)
-        return ()
-    return tuple((4 * at, 4 * n) for at, n in ps) if len(ps) > 1 else ()
-
-
 class Transaction:
     """A transaction in a dedicated instruction buffer: ``words`` is the buffer's uint32 view
     (rewrite BD words there, then ``flush``); ``durations``: its last dispatches' (s). Released (``release``: for room
@@ -722,7 +684,6 @@ class Transaction:
 
     def __init__(self, dev: OverlayDevice, words: np.ndarray):
         txn.verify_if_enabled(words, queues=False)
-        self.parts = _parts(words)
         self.dev = dev
         self.buffer: Buffer | None = dev.device.alloc_insts_buffer(words.nbytes)
         self.words = self.buffer.map().view(np.uint32)[:words.size]
@@ -766,7 +727,6 @@ class Streamed:
     def __init__(self, words: np.ndarray):
         txn.verify_if_enabled(words, queues=False)
         self.words = np.array(words, np.uint32)  # (a copy: words may be a view of a buffer about to be freed)
-        self.parts = _parts(self.words)
         self.durations: collections.deque[float] = collections.deque(maxlen=8)
 
     spin_after_us = Transaction.spin_after_us
@@ -785,18 +745,18 @@ class WeightBuffer:
     construction on: an app starts it first and hands it to its overlay (``weights=``); its tokenizer, prompt, designs
     and the overlay's other buffers meanwhile (the allocation and the C++ packer release the GIL). ``image``: an
     ``decode.image.TileImage``.
-    ``threads``: the packer's (default: 3/4 of the physical cores: the 27B's pack still ends before the app's main
-    thread, which all 16 slow down by ~0.1 s).
+    The packer runs on 3/4 of the physical cores: the 27B's pack still ends before the app's main thread, which all 16
+    slow down by ~0.1 s.
 
     ``deferred``: the free memory holds the image but not the image and a model's cold builds beside it
-    (``parallel_compile.LOAD_BUILDS``): the thread starts at ``start`` (or ``buffer``, ``wait``), which the model calls
+    (``admission.LOAD_BUILDS``): the thread starts at ``start`` (or ``buffer``, ``wait``), which the model calls
     once its designs are built (``models.overlay_model``'s ``_open``)."""
 
-    def __init__(self, image: object, *, threads: int = 0):
+    def __init__(self, image: object):
         self.image = image
-        threads = threads or max(1, (os.cpu_count() or 2) * 3 // 8)
+        threads = max(1, (os.cpu_count() or 2) * 3 // 8)
         free = portable.available_memory()
-        self.deferred = free is not None and free < image.nbytes + parallel_compile.LOAD_BUILDS
+        self.deferred = free is not None and free < image.nbytes + admission.LOAD_BUILDS
         self._allocated = threading.Event()
         self._out: list = []
         self._thread = threading.Thread(target=self._run, args=(threads,), name="weights", daemon=True)
@@ -814,7 +774,7 @@ class WeightBuffer:
 
     def _run(self, threads: int) -> None:
         try:
-            parallel_compile.no_device()  # (planning mode: PlanStop, raised by buffer() and wait())
+            planning.no_device()  # (planning mode: PlanStop, raised by buffer() and wait())
             dev = Device()
             buf = dev.alloc_user_buffer(self.image.nbytes)
             self._out = [dev, buf]

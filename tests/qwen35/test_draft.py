@@ -149,8 +149,8 @@ def test_draft_steps(setup: tuple, request: pytest.FixtureRequest) -> None:
 
 def test_draft_pool() -> None:
     """The 35B-A3B's drafter (ggml-org's Q4_0 MTP file) on images of an expert pool of 32 slots a layer
-    (``artlite.moe.pool``: the drafter's MoE layer a pool of its own, packed from the MTP file, each draft step cut after
-    its routing): steps of S rows (``STEPS``) give the resident drafter's h and logits bit for bit, most of the first
+    (``artlite.moe.pool``: the drafter's MoE layer a pool of its own, packed from the MTP file while each draft step waits
+    after its routing): steps of S rows (``STEPS``) give the resident drafter's h and logits bit for bit, most of the first
     steps' experts missed."""
     model, mtp = _files("35B-A3B")
     g = GGUFFile(model)
@@ -314,7 +314,7 @@ def test_draft_prefill(size: str) -> None:
         pf.run(emb[c * T:(c + 1) * T], c * T, T)
         xs.append(pf.hidden(0, T))
     x = np.concatenate(xs)
-    h = x / np.sqrt((x * x).mean(-1, keepdims=True) + target.cfg.rms_norm_eps) * target._f32("output_norm.weight")
+    h = x / np.sqrt((x * x).mean(-1, keepdims=True) + target.cfg.rms_norm_eps) * target.f32("output_norm.weight")
     hp = np.concatenate([np.zeros((1, draft.H), np.float32), h])  # (row q: the model's h of q - 1)
     dev_carry = pf.dp.carry.view(bfloat16).astype(np.float32)
     pf.dp.carry_of(h[n - 1])  # (the host's, after decode steps)

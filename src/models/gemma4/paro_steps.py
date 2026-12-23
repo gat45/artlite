@@ -61,7 +61,7 @@ from artlite.decode.protocol import (
     post_region_bytes,
     region_bytes,
 )
-from artlite.decode.rotated import Fill, RotatedOverlay
+from artlite.decode.rotated import RotatedOverlay, XFill
 from artlite.decode.step import StepPlan
 from artlite.operators.design import COLS
 from artlite.operators.util import bf16_bits, rup
@@ -189,7 +189,7 @@ class GemmaParo(RotatedOverlay):
     def paro_plan(self: "GemmaOverlay") -> None:
         """The inputs of the phases, the update regions (``hdr``), the R phases' metadata objects (``rmeta``)."""
         H = self.H
-        take = self._take
+        take = self.take
         for L in self.layers:  # (pgate's inputs gate_pitch apart: the per-layer projection's drains, ``_outputs``)
             self._add_inputs((L, "pgate"))
         offs = [self.inp[(L, "pgate")][0].off for L in self.layers]
@@ -267,7 +267,7 @@ class GemmaParo(RotatedOverlay):
     # ------------------------------------------------------------------
 
     def paro_gemv(self: "GemmaOverlay", seq: Sequence, st: StepPlan, phase: tuple[int, str]) -> None:
-        """A phase's transfers (its weights are the column's run, ``_weight_run``): after a sync (not ``NOSYNC``'s), an R
+        """A phase's transfers (its weights are the column's run, ``weight_run``): after a sync (not ``NOSYNC``'s), an R
         or rotx phase's drains, then its fills; a phase of tiles' fills, then its drains."""
         name = phase[1]
         if name not in NOSYNC:
@@ -284,7 +284,7 @@ class GemmaParo(RotatedOverlay):
                 self._outputs(seq, st, phase)
         else:
             for rg in self.inp[phase]:
-                self._inputs(seq, rg, st.S, phase)
+                self.input_fills(seq, rg, st.S, phase)
             self._outputs(seq, st, phase)
 
     def r_meta_at(self: "GemmaOverlay", phase: tuple[int, str], c: int, i: int) -> int:
@@ -292,7 +292,7 @@ class GemmaParo(RotatedOverlay):
         objects are: ``r_fills``; the objects' tails, which nobody reads, under the next ones)."""
         return self.rmeta[phase] + c * R_META + i * XPAY
 
-    def r_fills(self: "GemmaOverlay", phase: tuple[int, str], S: int) -> list[list[Fill]]:
+    def r_fills(self: "GemmaOverlay", phase: tuple[int, str], S: int) -> list[list[XFill]]:
         """An R phase's fills per column: per sub-phase its metadata object, an update's first R phase's first then the
         partial sums object, then its X object (the XB bytes ending with its groups' [v | r]). Two objects a task where
         the second lies past the first (a BD of two strip groups that far apart: the metadata objects lie before their
@@ -300,9 +300,9 @@ class GemmaParo(RotatedOverlay):
         sp, h = packed_slots(S), self.hdr_of(phase)
         x = h + XB + XPAY
 
-        def pair(a: int, b: int, n: int = 1) -> Fill:
+        def pair(a: int, b: int, n: int = 1) -> XFill:
             assert b > a, (a, b)
-            return Fill(a, 2 * XB, (XB // 8, 2, XB // 8, (b - a) // 4), n, (XPAY // 4, n))
+            return XFill(a, 2 * XB, (XB // 8, 2, XB // 8, (b - a) // 4), n, (XPAY // 4, n))
 
         out = []
         for c in range(COLS):
@@ -310,7 +310,7 @@ class GemmaParo(RotatedOverlay):
             X = [x + 2 * 2 * sp * ROT_GROUP * (sum(R_GROUPS[:c]) + g0) - (XB - XPAY) for g0, _ in subs]
             assert all(b - a == XPAY for a, b in itertools.pairwise(X)), X
             m0 = self.r_meta_at(phase, c, 0)
-            f = [Fill(m0), pair(h + XPAY, X[0])] if phase[1] in UPD else [pair(m0, X[0])]
+            f = [XFill(m0), pair(h + XPAY, X[0])] if phase[1] in UPD else [pair(m0, X[0])]
             if len(subs) > 1:
                 f.append(pair(self.r_meta_at(phase, c, 1), X[1], len(subs) - 1))
             out.append(f)
@@ -356,7 +356,7 @@ class GemmaParo(RotatedOverlay):
             elif name == "pgate":  # (its 32 rows and 32 zeros: column c's slot of 64)
                 self.x_to(seq, c, (L, "rot_proj"), e0=64 * c, n=C_LEN, S=S)
             elif name == "rot_proj":  # (group c % 2 of copy c // 2 of proj's x)
-                self._values_to(seq, c, (L, "proj"), e0=ROT_GROUP * c, n=ROT_GROUP, S=S)
+                self.values_to(seq, c, (L, "proj"), e0=ROT_GROUP * c, n=ROT_GROUP, S=S)
             elif name == "ple":
                 self.ple_out(seq, c, S)
             elif name == "lm":

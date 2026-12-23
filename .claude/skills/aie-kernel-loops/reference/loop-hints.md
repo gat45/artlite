@@ -54,7 +54,7 @@ a single-block inner loop").
 `AIE_LOOP_NO_PRESCHEDULER` is the hint to try when a toolchain update leaves a loop unpipelined or above its old II:
 the pre-RA scheduler's order can leave the post-RA pipeliner no schedule (ResidualNorm's update loop: 58 cycles an
 iteration, II 37 without it). Applied to every loop of every kernel it made 81 functions faster and 343 slower: choose
-per loop (the BFP16 GemmQ's fp32-C MAC loop: II 46 with 8 spills -> II 39 without).
+per loop (the fp32-C MAC loops of `gemm/mac.cc.jinja`: II 38-48 with up to 16 spills -> II 36-37 without).
 
 These hints are cheap to sweep. On the 4-accumulator MMUL loop none of them improved II alone (the fix was structural:
 `machine-model.md` "Worked example"); on loops bound by false dependences or renameable WAW chains, they can.
@@ -64,8 +64,7 @@ of every Artlite kernel (1358 loops), it made 23 faster, 50 slower, and left the
 
 - wins: a post-RA pipelined loop that the default rewrite left above its slot bound (the Q3_K dequant's code-byte loop:
   II 34 -> 28, the mv bound) and a pre-RA pipelined transpose loop (the decode GEMV's `_dtab`: II 13 -> 11);
-- losses when applied to a whole file: up to 39% slower per kernel (the GemmQ SiLU and SD 1.5 row epilogues,
-  `silu_lut`).
+- losses when applied to a whole file: up to 39% slower per kernel (the GemmQ SiLU and SD 1.5 row epilogues).
 
 `AIE_LOOP_REG_REWRITE_LATENCYAWARE` matched it on the Q3_K loop only. The default rewrite's choices shift between
 llvm-aie builds: when a toolchain update moves a loop's II, try this hint first.

@@ -1,11 +1,12 @@
-"""MOSS-Image's DiT on the NPU (models.moss_image.dit): its token layouts and RoPE rows (no NPU); on the NPU with the
-checkpoint's weights, a block's ops one dispatch each against numpy's emulation of the cores' arithmetic (tests/dit's
-references) on the NPU's own inputs: bit for bit where the emulation's order is the cores' (the bf16 C GEMMs with their
-norms and epilogues), within the fp32 sums' last bits where the MMUL sums an fp32 C in its own order, the attention as
-tests/dit/test_qkv.py's; the text refiner against the official one; (slow) a forward against the official bf16
-forward."""
+"""MOSS-Image's DiT on the NPU (models.moss_image.dit): its token layouts, RoPE rows, V^T images and kept modulations
+(no NPU); on the NPU with the checkpoint's weights, a block's ops one dispatch each against numpy's emulation of the
+cores' arithmetic (tests/dit's references) on the NPU's own inputs: bit for bit where the emulation's order is the
+cores' (the bf16 C GEMMs with their norms and epilogues), within the fp32 sums' last bits where the MMUL sums an fp32 C
+in its own order, the attention as tests/dit/test_qkv.py's; the text refiner against the official one; (slow) a forward
+against the official bf16 forward."""
 
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -15,18 +16,22 @@ from ml_dtypes import bfloat16
 from artlite.dit import attn as A
 from artlite.dit import design as D
 from artlite.dit import gemm as G
+from artlite.dit.device import DitDevice
 from artlite.hf_model import HfModel
 from artlite.model_config import moss_image_dir
 from artlite.operators import bfp16
+from artlite.overlay import Transactions
+from artlite.vision.images import ImageStore
 from models.moss_image import dit as dit_module
+from models.moss_image.branch import Branch
 from models.moss_image.dit import DIM, FFN, HEADS, K1, KE, OP, VK_MAX, XP, Layout, NpuDit, rope_rows
-from models.moss_image.pipeline import Branch
 from models.moss_image.sampling import Scheduler, euler, guided, noise
 
 from ..common import cached_ref
 from ..dit import attn_ref, test_gemm, test_qkv
-from ..model_files import require
+from ..model_files import require, write_safetensors
 from ..numerics import rel
+from ..vision.test_images import FakeDevice
 from . import make_goldens, ref
 from .make_goldens import PROMPTS, text_rows
 
@@ -54,6 +59,64 @@ def test_rope_rows() -> None:
     official = ref._RoPE(128, 10000.0)(12, 20, 37, "cpu")[0].to(torch.bfloat16).float().numpy()
     ours = rope_rows(12, 20, 37)
     assert ours.shape == official.shape and np.mean(ours == official) > 0.9999
+
+
+class HostStore(ImageStore):
+    """``DitDevice``'s images and command slots on the host (no design, no pages)."""
+
+    commands = DitDevice.commands
+    attn_commands = DitDevice.attn_commands
+
+
+def test_vt_images() -> None:
+    """Every op of a layout's program addresses V^T where its image still is, the image as large as the op needs: the
+    first block's qkv GEMM on fewer tokens than a later one's (skip-layer guidance skipping block 0), in one range and
+    in several (``VK_MAX``); other layouts add no images."""
+    dit = NpuDit.__new__(NpuDit)
+    dit.depth, dit.npu = 3, HostStore(FakeDevice())
+    dit._cmds, dit._acmds, dit._addr, dit._vprogs, dit._shared, dit._progs = {}, {}, {}, {}, set(), Transactions()
+    w = {k: [0] * 4 for k in ("qkv", "o", "ug", "d1", "d2")}
+
+    def check(lay: Layout, p: str, layers: range) -> int:
+        """The qkv GEMMs of the layout's blocks, after checking their V^T."""
+        b = dit._bufs(lay, p)
+        ops = [op for i in layers for op in dit._block_ops(lay, b, w, layer=i, text=bool(p))]
+        spans = {dit.npu.address(n): dit.npu.span(n)[2] for n in dit.npu.names() if n.startswith(f"{p}vt")}
+        qkv = [(g, kw) for kind, g, kw in ops if kind == "gemm" and g.out == G.Out.QKV]
+        for g, kw in qkv:
+            assert spans.get(kw["vt"], 0) >= g.vt_bytes(kw["vk"])
+        for kind, _, kw in ops:
+            if kind == "attn":
+                assert any(a <= kw["vt"] < a + n for a, n in spans.items())
+        return len(qkv)
+
+    for side, negative, qkvs in ((64, 10, 3), (64, 300, 3), (128, 10, 8), (64, 90, 3)):
+        lay = Layout.make(side, side, [[60], [negative], [60]], [frozenset(), frozenset(), frozenset({0})], dit.depth)
+        assert check(lay, "", range(dit.depth)) == qkvs
+    assert check(Layout.text_layout([60, 10]), "t", range(1)) == 1
+    assert [n for n in dit.npu.names() if "vt" in n] == ["vt0", "vt1", "vt2", "tvt0"]
+
+
+def test_modulations_kept() -> None:
+    """``begin`` prepares a run's timesteps in one batch, whatever another run left (a timestep's last bits depend on
+    its batch), and keeps no other run's (~4 MB each); the same run again finds its own."""
+    dit = NpuDit.__new__(NpuDit)
+    dit.c, dit._cver, dit._run = np.zeros(1, np.float32), np.zeros(1, np.int64), []
+    dit._v, dit._tsl, dit._hdr = {}, {}, {}
+    prepared: list[list[float]] = []
+
+    def prepare(ts: list[np.float32]) -> None:
+        prepared.append([float(t) for t in ts])
+        dit._v.update({float(t): () for t in ts})
+
+    dit._prepare = prepare
+    dit.begin([900.0, 500.0])
+    dit._tsl[500.0] = dit._hdr["head",] = ()
+    dit.begin([500.0, 100.0])
+    assert prepared == [[900.0, 500.0], [500.0, 100.0]] and set(dit._v) == {500.0, 100.0}
+    assert not dit._tsl and not dit._hdr
+    dit.begin([500.0, 100.0])
+    assert len(prepared) == 2
 
 
 @pytest.fixture(scope="module")
@@ -223,11 +286,47 @@ def test_shared_buffer(dit: NpuDit) -> None:
     assert all(np.array_equal(a, b) for a, b in zip(first, again, strict=True)) and np.array_equal(dit.c, c)
 
 
-VELOCITY = {  # (prompt, size, the run's steps, the gate step; bounds on pos / neg / guided)
+def test_layout_changes(dit: NpuDit, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Forwards of other branch sets and prompts between (``cfg_reuse``; a server's requests): the same velocities, bit
+    for bit, as after the inputs written from nothing (the text rows of the layout before must be gone); also after a
+    write that failed."""
+    rng = np.random.default_rng(6)
+    ctx = [(3 * rng.standard_normal((n, 4096))).astype(bfloat16).astype(np.float32) for n in (37, 10, 130)]
+    lat = rng.standard_normal((1, 128, 13, 24)).astype(np.float32)  # (312 image tokens: text from the middle of a block)
+    t = np.float32(700.0)
+    sets = [[Branch((ctx[0],)), Branch((ctx[1],), frozenset({1}))], [Branch((ctx[0],))], [Branch((ctx[2],))]]
+
+    def run(branches: list[Branch]) -> list[np.ndarray]:
+        dit.begin([t])
+        return dit(lat, t, branches)
+
+    want = []
+    for branches in sets:
+        dit._inputs_key = dit._rope_key = dit._lat_key = None
+        want.append(run(branches))
+    for k in (0, 1, 0, 2, 1, 2, 0):
+        assert all(np.array_equal(a, b) for a, b in zip(run(sets[k]), want[k], strict=True)), k
+
+    def fail(*_: object) -> None:
+        raise MemoryError
+
+    with monkeypatch.context() as m, pytest.raises(MemoryError):
+        m.setattr(dit.npu, "write", fail)
+        run(sets[2])
+    assert all(np.array_equal(a, b) for a, b in zip(run(sets[0]), want[0], strict=True))
+
+
+VELOCITY = {  # (prompt, size, the run's steps, the gate step; bounds on pos / neg / guided; "base...": MOSS-Image-Base)
     "fridge512": ("fridge", 512, 50, 25, (0.0292, 0.0305, 0.0849)),
     "poster1024": ("poster", 1024, 20, 10, (0.0225, 0.0226, 0.0666)),
     "poster2048": ("poster", 2048, 50, 0, (0.02, 0.018, 0.045)),
+    "base512": ("fridge", 512, 50, 0, (0.018, 0.018, 0.045)),
 }
+
+
+def checkpoint(name: str) -> str:
+    """The pipeline's directory of a ``VELOCITY`` case."""
+    return moss_image_dir("Base" if name.startswith("base") else "SFT")
 
 
 def official_step(name: str) -> dict[str, torch.Tensor]:
@@ -235,7 +334,7 @@ def official_step(name: str) -> dict[str, torch.Tensor]:
     latents of steps k - 1 and k, their timesteps, the official bf16 forward's velocities at k (cached in tests/refs:
     ~5 min at 512², ~12 at 1024², ~6 at 2048²'s step 0)."""
     prompt, size, steps, k, _ = VELOCITY[name]
-    path = moss_image_dir()
+    path = checkpoint(name)
 
     def compute() -> dict[str, torch.Tensor]:
         sched = Scheduler.from_config(os.path.join(path, "scheduler", "scheduler_config.json"))
@@ -265,8 +364,9 @@ def test_velocity(name: str) -> None:
     velocities within 1.05x the precision study's emulation of the adopted arithmetic (numerics.py's d8, measured on the
     official encoder's rows: 0.0278 / 0.0290 / 0.0809 at 512², 0.0214 / 0.0215 / 0.0634 at 1024²; the NPU 0.0275 /
     0.0265 / 0.0799 and 0.0220 / 0.0224 / 0.0618); 2048² at its first step (c = 0), a check of its token layout
-    (sequences of 256, the qkv GEMMs per segment; the NPU 0.0156 / 0.0132 / 0.0351)."""
-    path = moss_image_dir()
+    (sequences of 256, the qkv GEMMs per segment; the NPU 0.0156 / 0.0132 / 0.0351); MOSS-Image-Base at its first step
+    (the NPU 0.0155 / 0.0152 / 0.0386)."""
+    path = checkpoint(name)
     require(os.path.join(path, "transformer"))
     want = official_step(name)
     prompt, _, _, k, bounds = VELOCITY[name]
@@ -307,6 +407,81 @@ def test_branches() -> None:
                 e = rel(got[b][k], want[0])
                 print(f"{len(branches)} branches: branch {b} sample {k}: {e:.4f}")
                 assert e < 0.04, (b, k, e)
+
+
+def lora_file(path: Path, hf: HfModel) -> dict[str, torch.Tensor]:
+    """A LoRA file that changes every linear of the DiT by 0.3 of its norm (rank 4 pairs; block 1's q, k and v by one
+    LoKr of the fused matrix, block 2's o by a DoRA that also scales its rows), a norm's weights and a bias: written to
+    ``path``; the changed tensors (bf16)."""
+    rng = np.random.default_rng(5)
+    raw = {n: hf.hf_array(n) for n in hf.hf_names() if n.endswith((".weight", ".bias"))}
+    file, out = {}, {}
+
+    def weights(name: str) -> torch.Tensor:
+        return torch.from_numpy(np.array(raw[name])).view(torch.bfloat16).float()
+
+    def normal(*shape: int) -> torch.Tensor:
+        return torch.from_numpy(rng.standard_normal(shape).astype(np.float32))
+
+    def change(module: str, w: torch.Tensor, up: torch.Tensor, down: torch.Tensor) -> torch.Tensor:
+        """The module's pair in the file (up scaled so that the change has 0.3 of w's norm)."""
+        up = up * 0.3 * w.norm() / (up @ down).norm()
+        file[f"diffusion_model.{module}.lora_up.weight"], file[f"diffusion_model.{module}.lora_down.weight"] = up, down
+        return up @ down
+
+    for name in (n for n in raw if raw[n].ndim == 2 and not n.startswith("layers.1.proj.")):
+        w = weights(name)
+        d = change(name.removesuffix(".weight"), w, normal(w.shape[0], 4), normal(4, w.shape[1]))
+        if name == "layers.2.proj.o.weight":
+            m = w.norm(dim=1, keepdim=True) * (1 + 0.1 * normal(len(w), 1))
+            file["diffusion_model.layers.2.proj.o.dora_scale"] = m
+            d = m / w.norm(dim=1, keepdim=True) * (w + d) - w
+        out[name] = (w + d).to(torch.bfloat16)
+    qkv = [f"layers.1.proj.{x}.weight" for x in "qkv"]
+    w = torch.cat([weights(n) for n in qkv])
+    a, b = normal(16, 16), normal(576, 192)
+    a *= 0.3 * w.norm() / torch.kron(a, b).norm()
+    file["lora_unet_layers_1_proj_qkv.lokr_w1"], file["lora_unet_layers_1_proj_qkv.lokr_w2"] = a, b
+    out |= {n: x.to(torch.bfloat16) for n, x in zip(qkv, (w + torch.kron(a, b)).chunk(3), strict=True)}
+    for name, key in (("layers.0.norm1.weight", "diff"), ("shared_block_modulation.bias", "diff_b")):
+        w = weights(name)
+        d = file[f"diffusion_model.{name.rsplit('.', 1)[0]}.{key}"] = 0.1 * w.abs().mean() * normal(*w.shape)
+        out[name] = (w + d).to(torch.bfloat16)
+    write_safetensors(path, {n: t.numpy() for n, t in file.items()})
+    return out
+
+
+@pytest.mark.slow
+def test_lora(tmp_path: Path) -> None:
+    """LoRA files merged at the load: a 256² forward (the first step's noise and timestep) against the official bf16
+    forward with the changed weights, which the changes move by 0.35: within 0.08 (measured 0.066; the changed weights
+    as a checkpoint on the NPU 0.062, the base model's 0.018), and the velocity's change kept (0.966; 0.994)."""
+    path = moss_image_dir()
+    sub = os.path.join(path, "transformer")
+    require(sub)
+    file = tmp_path / "lora.safetensors"
+    changed = lora_file(file, HfModel(sub))
+    lat, rows = noise(7, (1, 128, 16, 16)), text_rows(PROMPTS["fridge"])
+    t = Scheduler.from_config(os.path.join(path, "scheduler", "scheduler_config.json")).sigmas(50)[0] * 1000
+
+    def compute() -> list[torch.Tensor]:
+        model = ref.load_transformer(sub)
+        out = []
+        for state in ({}, changed):
+            model.load_state_dict(state, strict=False, assign=True)
+            v, = ref.backend(model).transformer(lat, t, [Branch((rows,))])
+            out.append(torch.from_numpy(np.asarray(v)))
+        return out
+
+    base, want = (v.numpy() for v in cached_ref(path, "velocity_lora", (7, 256, 5), compute,
+                                                sources=[ref.__file__, make_goldens.__file__, __file__]))
+    dit = NpuDit(path, loras=[(str(file), 1.0)])
+    dit.begin([t])
+    got, = dit(lat, t, [Branch((rows,))])
+    d = (want - base).ravel()
+    kept = float((got - base).ravel() @ d / (d @ d))
+    print(f"with the LoRA {rel(got, want):.4f}, the base model's velocity {rel(base, want):.4f}, kept {kept:.4f}")
+    assert rel(got, want) < 0.08 and rel(base, want) > 0.3 and abs(kept - 1) < 0.05
 
 
 @pytest.mark.slow

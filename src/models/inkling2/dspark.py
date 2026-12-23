@@ -42,7 +42,6 @@ and the top 64 of them plus ``head . b_ho`` (a static bias per token, ``static_b
 mainline form: ``Screen.exact`` of h_i plus the candidate's ``markov_w2`` row times the latent and its bias); S5's
 measurement: the same drafts as the whole vocabulary's (2.18 vs 2.20 accepted of 7)."""
 
-import math
 import time
 from collections.abc import Callable
 
@@ -52,7 +51,7 @@ from ml_dtypes import bfloat16
 from artlite import _native
 from artlite.decode import kv
 from artlite.decode import phases as mp
-from artlite.decode.attn import Attn, rope_tables, score_bits
+from artlite.decode.attn import Attn, rope_tables
 from artlite.decode.attn_overlay import AttentionOverlay, CacheKind, CacheUse
 from artlite.decode.model import InputRegion
 from artlite.decode.protocol import (
@@ -176,7 +175,7 @@ class DSparkOverlay(AttentionOverlay):
     def _plan(self) -> None:
         """Byte offsets in ACT and KV."""
         self._layout = dict.fromkeys(("ACT", "KV"), 0)
-        take = self._take
+        take = self.take
         # (the token objects; a round's block after its injection: the second set)
         self.toks = tuple(take("ACT", len(self.kinds) * SLOTS * XB) for _ in range(2))
         self.loadr = take("ACT", COLS * SLOTS * XB)
@@ -262,9 +261,6 @@ class DSparkOverlay(AttentionOverlay):
         super()._load()
         for L in self.layers:
             self._load_attention(L + INJ)
-
-    def _attention_scale(self, L: int) -> tuple[int, int]:
-        return score_bits(1 / math.sqrt(self.hd))
 
     def _qk_weights(self, L: int) -> dict[str, np.ndarray]:
         """(a block's q_norm, k_norm; an injection's k: attn_k_ctx_norm)"""
@@ -360,7 +356,7 @@ class DSparkOverlay(AttentionOverlay):
         if self._lm:
             super()._fill_loadr(seq, S)
 
-    def _weight_run(self, seq: Sequence, phases: list[tuple[int, str]], **kw: object) -> None:
+    def weight_run(self, seq: Sequence, phases: list[tuple[int, str]], **kw: object) -> None:
         """(consecutive phases: one run of the image per column, from the first one's norm-weight objects to the last one's
         F_INK objects; lm: its norm-weight objects, then the model's tiles from MW)"""
         img, tgt = self.image, self.target.image
@@ -370,7 +366,7 @@ class DSparkOverlay(AttentionOverlay):
         if phases:
             (L0, n0), (L1, n1) = phases[0], phases[-1]
             L0, L1 = (L0 % INJ if L0 >= 0 else L0), (L1 % INJ if L1 >= 0 else L1)
-            r0 = img.region(L0, n0 + "_norm") if (L0, n0 + "_norm") in img._index else img.region(L0, n0)
+            r0 = img.region(L0, n0 + "_norm") if img.has_region(L0, n0 + "_norm") else img.region(L0, n0)
             r1 = img.region(L1, INK_OBJ.get(n1, (n1,))[-1])
             if lm:
                 r1 = img.region(-1, "lm_norm")
@@ -389,7 +385,7 @@ class DSparkOverlay(AttentionOverlay):
 
     def _weights_first(self, seq: Sequence, ph: list[tuple[int, str]], i: int, run: object) -> None:
         if i == 0:
-            self._weight_run(seq, run(0))
+            self.weight_run(seq, run(0))
 
     def _gemv(self, seq: Sequence, st: StepPlan, phase: tuple[int, str]) -> None:
         """A GEMV phase: on states (its metadata object, the state's objects), or o / down's (their input, the F_INK
@@ -405,7 +401,7 @@ class DSparkOverlay(AttentionOverlay):
                 seq.fill("X", c, dev.address("ACT", o - (XB - XPAY)), XB, (XB // 8, 2, XB // 8, ST // 4),
                          repeat=ST // XPAY, iteration=(XPAY // 4, ST // XPAY))
         else:
-            self._inputs(seq, self.inp[phase][0], S)
+            self.input_fills(seq, self.inp[phase][0], S)
             for c in range(COLS):
                 seq.fill("X", c, dev.address("ACT", self.zero), XB)
         self._outputs(seq, st, phase)
@@ -431,7 +427,7 @@ class DSparkOverlay(AttentionOverlay):
                 seq.drain("C", c, dev.address("ACT", self.junk), 512)
             elif name == "gate_up":
                 for g in range(N_DOWN):
-                    self._values_to(seq, c, (L, f"down{g}"), e0=ffn * c - DOWN_K * g, n=ffn, S=S)
+                    self.values_to(seq, c, (L, f"down{g}"), e0=ffn * c - DOWN_K * g, n=ffn, S=S)
             elif name == "jh":
                 seq.drain("C", c, dev.address("ACT", self.jh + c * SLOTS * 4 * C_LEN), S * 4 * C_LEN)
             else:
@@ -457,7 +453,7 @@ class DSparkOverlay(AttentionOverlay):
             reg = self.att_reg[(L, c)] + a * XB
             seq.fill("X", c, dev.address("ACT", reg), 2 * n * XB, (XB // 8, 2 * n, XB // 8, SLOTS * XB // 4))
         if weights:
-            self._weight_run(seq, weights)
+            self.weight_run(seq, weights)
         o = self._o_inputs(L)[0]
         for i in range(len(kv.emit_order(p=0, S=n, hd=kind.hd, a_bytes=T, kp=self.kp))):  # (round-robin over the
             # columns: a wait for a column's oldest task holds back no other column's, ``InklingOverlay._attention``)
@@ -528,7 +524,7 @@ class DSparkOverlay(AttentionOverlay):
             self._metas(S)
         self.write_states(self.mixes(taps)[:len(self.layers)], 1)
         self.write_states(self._rows(anchor), 0)
-        self._clear_pads(self._sp(SLOTS))
+        self._clear_pads(self.sp(SLOTS))
         key = ("round", S)
         before, t = self._once_t, time.perf_counter()
         inj, blk = self._round_plans(S)
@@ -551,7 +547,7 @@ class DSparkOverlay(AttentionOverlay):
                 meanwhile()
         finally:
             self.dev.wait()
-        self._last_s = SLOTS
+        self.last_s = SLOTS
         self.next = P
 
     def mixes(self, taps: np.ndarray) -> np.ndarray:

@@ -6,7 +6,7 @@ Per step (one dispatch; the weights stream once for all slots) the columns read 
 sub-step its positions and cache ranges, the RoPE tables) and the slots' residual slices (F_LOADR), then run the phases:
 GEMV phases (``_gemv``: the input fills, ``_outputs``: the C drains) and operator phases of the attention cores
 (``OPS``: ``_operator``; ``att``: ``_attention``) in the order of ``phases``. A column's weights between two operator
-phases are one run of the (column-major) image: one A task (``_weight_run``).
+phases are one run of the (column-major) image: one A task (``weight_run``).
 
 The KV caches are described as data: ``kinds`` (a cache kind: head dim, positions per group, groups per KV head, a
 sliding window's guard of groups before the first), ``uses`` (per attention layer its kind, the layer whose cache it
@@ -29,12 +29,14 @@ over each sequence's caches.
 
 What a model supplies: its ``phases`` and their flags (``_flags``), the layout of its buffers (``_plan``: with
 ``_plan_caches`` and, for post-norm models, ``_plan_headers``), its GEMV outputs (``_outputs``), what the attention
-objects hold (``_attention_scale``, ``_qk_weights``, ``_load_layer`` for other layers), the sub-steps (``subs``,
-``_kind_subs``), the RoPE tables of a kind (``_rope``) and the overlay's own words in the token objects
-(``_token_words``).
+objects hold (``_qk_weights``, ``_load_layer`` for other layers), the RoPE tables of a kind (``_rope``) and the
+overlay's own words in the token objects (``_token_words``). Defaults that a model of another shape overrides: the
+score scale (``_attention_scale``), the sub-steps (``subs``, ``_kind_subs``: one head dim), the phase that reads a
+layer's input (``_input``), a step's x from the host (``step``, ``_write_step``) and ``hidden``.
 """
 
 import itertools
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import ClassVar
@@ -42,7 +44,7 @@ from typing import ClassVar
 import numpy as np
 from ml_dtypes import bfloat16
 
-from ..gguf_model import GGUFFile
+from ..gguf_model import GGUFFile, tensor_f32
 from ..operators.design import COLS
 from ..overlay import Sequence, Transaction, WeightBuffer
 from . import kv
@@ -63,6 +65,7 @@ from .attn import (
     M_TOK_NA,
     Attn,
     U,
+    score_bits,
 )
 from .model import CacheRows, InputRegion, ModelOverlay, Snapshot
 from .protocol import (
@@ -80,6 +83,7 @@ from .protocol import (
     SLOTS,
     XB,
     XPAY,
+    interleave,
     packed_slots,
 )
 from .step import (
@@ -163,6 +167,7 @@ class AttentionOverlay(ModelOverlay):
         super().__init__(gguf, layers=layers, vocab=vocab, weights=weights, image=image, sequences=sequences)
         self.G = self.kp + 1  # (cache objects per group)
         self.at: Attn
+        self.hd: int
         self.kinds: tuple[CacheKind, ...]
         self.uses: dict[int, CacheUse]
         self.q_heads: int
@@ -191,10 +196,14 @@ class AttentionOverlay(ModelOverlay):
         """The step's phases in order (``lm`` False: without the LM head)."""
         raise NotImplementedError
 
+    def _input(self, L: int) -> tuple[int, str]:
+        """The phase that reads layer L's input (L = -1: the LM head)."""
+        return (-1, "lm") if L < 0 else (L, "qkv")
+
     def _plan_caches(self, own: list[int], *, pad: int) -> None:
         """The caches of the own-cache layers ``own`` in KV, their rings after them, then ``pad`` bytes (the prefill's slices
         past the last layer's); ``rings``."""
-        take, kvh = self._take, self.kv_heads
+        take, kvh = self.take, self.kv_heads
         self.kv_off = {L: take("KV", kvh * self.kv_bytes(L)) for L in own}
         r0 = self._layout["KV"]
         self.ring_off = {L: take("KV", kvh * 2 * self.T) for L in own}  # (per KV head: 2 slots)
@@ -277,12 +286,16 @@ class AttentionOverlay(ModelOverlay):
 
     def _attention_scale(self, L: int) -> tuple[int, int]:
         """The score constant of layer L's attention (bf16 hi, lo bits: ``decode.attn.score_bits``)."""
-        raise NotImplementedError
+        return score_bits(1 / math.sqrt(self.hd))
 
     def _qk_weights(self, L: int) -> dict[str, np.ndarray]:
         """The q / k norms' weights of layer L (hd fp32 as bytes, "q" and "k"), after the payloads the qkv drains write:
         q_norm after a q object's heads, k_norm after a K / V object's [K | V]; none: {}."""
         return {}
+
+    def _qk_norms(self, L: int) -> dict[str, np.ndarray]:
+        """``_qk_weights`` of norms with a weight per dim (``attn_q_norm``, ``attn_k_norm``)."""
+        return {n: tensor_f32(self.gguf, f"blk.{L}.attn_{n}_norm.weight").view(np.uint8) for n in ("q", "k")}
 
     def _sinks(self, L: int, h: int) -> np.ndarray | None:
         """(``Attn.sinks``) The sinks of KV head h's query heads in layer L times log2 e (fp32), after a q object's heads
@@ -354,7 +367,7 @@ class AttentionOverlay(ModelOverlay):
         for gi, rg in enumerate(self.inp[phase]):
             if gi == 0:
                 seq.sync()  # (its inputs' producers)
-            self._inputs(seq, rg, st.S)
+            self.input_fills(seq, rg, st.S)
         self._outputs(seq, st, phase)
 
     def _operator(self, seq: Sequence, st: StepPlan, L: int, name: str, weights: list[tuple[int, str]]) -> None:
@@ -372,14 +385,14 @@ class AttentionOverlay(ModelOverlay):
         one's records are in DDR): per column its cache range (A, patched) and a chain end's tail objects, the F_ATT
         object and the sub-step's q and K / V objects (X), the records (D, patched) and o (D, into the sub-step's slots
         of o's input). The weights of the GEMV phases after it go before the sync of its inputs (their first layout
-        block: ``_weight_run``): the A stream keeps streaming them while the attention waits for them."""
+        block: ``weight_run``): the A stream keeps streaming them while the attention waits for them."""
         dev, T, chain = self.dev, self.T, self.CHAIN
         use = self.uses[L]
         kind, src = self.kinds[use.kind], use.source
         own = src == L
         subs = self._kind_subs(st.subs, use.kind)
         sp, nq = packed_slots(st.S), self.q_heads * kind.hd  # (nq: o's elements of a KV head)
-        before = self.a_bds > 3  # (a run's first block before the X objects: ``_weight_run``)
+        before = self.a_bds > 3  # (a run's first block before the X objects: ``weight_run``)
         for u, (a, n) in enumerate(subs):
             if u and own:
                 seq.sync()  # (sub-step u - 1's records in DDR: this one reads them)
@@ -391,7 +404,7 @@ class AttentionOverlay(ModelOverlay):
                                  for t in range(tails(n))]
             last = u == len(subs) - 1 and weights
             if last and before:
-                self._weight_run(seq, weights, blocks=slice(1))  # (a later block's after the X objects: ``_weight_run``)
+                self.weight_run(seq, weights, blocks=slice(1))  # (a later block's after the X objects: ``weight_run``)
             if u == 0:
                 seq.sync()  # (the q and K / V objects in DDR)
             for c in range(COLS):
@@ -401,7 +414,7 @@ class AttentionOverlay(ModelOverlay):
                 else:
                     seq.fill("X", c, dev.address("ACT", reg), n * XB)
             if last:
-                self._weight_run(seq, weights, blocks=slice(1, None) if before else slice(None))
+                self.weight_run(seq, weights, blocks=slice(1, None) if before else slice(None))
             ends = range(chain - 1, COLS, chain)
             if own:  # (round-robin over the chain ends: a wait for an end's oldest task, its queue full, holds back no
                 # other end's: the records, its ring and o pass a channel's 4 queued tasks from S 2 on)
@@ -428,7 +441,7 @@ class AttentionOverlay(ModelOverlay):
         """Before the GEMV phase i of a step's ``ph``: the weight run that starts at it, if it is one's start (the first
         phase's; ``run(i)``: the GEMV phases from i to the next operator, one A fill)."""
         if i == 0:
-            self._weight_run(seq, run(0))
+            self.weight_run(seq, run(0))
 
     def _begin(self, seq: Sequence) -> None:
         """A step's first words (a model's: an MoE model's control route, ``moe.steps``)."""
@@ -462,7 +475,7 @@ class AttentionOverlay(ModelOverlay):
             seq.fill("X", c, self.dev.address("ACT", self.loadr + c * SLOTS * XB), S * XB)
 
     def _lm_phase(self, seq: Sequence) -> None:
-        self._weight_run(seq, [(-1, "lm")])
+        self.weight_run(seq, [(-1, "lm")])
         self._gemv(seq, StepPlan(1, ()), (-1, "lm"))
 
     # ------------------------------------------------------------------
@@ -475,6 +488,10 @@ class AttentionOverlay(ModelOverlay):
         out = tuple(substeps(p, S, PAIR, self.at.slots(hd)))
         assert len(out) <= U, (p, S)
         return out
+
+    def subs(self, p: int, S: int) -> tuple:
+        """The sub-steps of a step of S slots at p (``_substeps``: every cache kind has head dim ``hd``)."""
+        return self._substeps(p, S, self.hd)
 
     def _join(self, parts: tuple[Part, ...]) -> tuple:
         """(a model whose ``subs`` are every kind's: each part's from its first slot on, a sequence per sub-step)"""
@@ -554,7 +571,7 @@ class AttentionOverlay(ModelOverlay):
         """Whether a step's tail objects of a layer attending to the cache of ``src`` are the open record's V panels (the
         prefill wrote it, and the step did not run ``src``'s attention before the layer's: ``before`` False), not its ring
         slots; of sequence ``seq`` (None: the selected one)."""
-        vring = self.vring if seq is None else self._vrings[seq]
+        vring = self.vring if seq is None else self.vrings[seq]
         return self.uses[src].ring in vring.from_prefill and not before
 
     def _ring_modes(self, seq: int | None = None) -> dict[int, tuple[int, bool]]:
@@ -595,12 +612,12 @@ class AttentionOverlay(ModelOverlay):
                          for k, row in enumerate(pu[:, :, 0])], np.int64)[tt.kind, tt.sub]
         slot = np.where(tt.obj == 0, q0 >> 3, (q0 + n - 1) >> 3) & 1
         address = kv0[own] + np.where(rec, tt.base + vrec, tt.ring + slot * T)
-        self._bd_words(st.tr.words, tt.at, address, np.full(len(rec), T, np.int64))
+        self.bd_words(st.tr.words, tt.at, address, np.full(len(rec), T, np.int64))
         for q in parts:
             for L, (m, before) in modes[q.seq].items():
                 if not m and not before:  # (from the ring: the rows before p, or those of the step's positions too)
                     use = self.uses[L]
-                    self._vrings[q.seq].check(use.ring, q.position, q.position if use.source == L else q.position + q.n)
+                    self.vrings[q.seq].check(use.ring, q.position, q.position if use.source == L else q.position + q.n)
         act, words = self.dev.view("ACT").view(np.int32), []
         for L, a, ma in changes:  # (the F_ATT objects of the sub-steps from slot a on)
             for h in range(self.kv_heads):
@@ -612,7 +629,7 @@ class AttentionOverlay(ModelOverlay):
 
     def _ran(self, p: int, S: int, seq: int | None = None) -> None:
         """After a step: the rings of the own-cache layers it ran hold the rows of its open records."""
-        vring = self.vring if seq is None else self._vrings[seq]
+        vring = self.vring if seq is None else self.vrings[seq]
         for key in {use.ring for L, use in self.uses.items() if L >= self.start and use.source == L}:
             vring.ran(key, p, S)
 
@@ -637,17 +654,17 @@ class AttentionOverlay(ModelOverlay):
         for q in parts:
             kv0[q.seq] = dev.address(self.seq_name("KV", q.seq), own=True)
         f = words.fo[t.fills.kind, t.fills.sub, t.fills.place, t.fills.piece]  # (first object, objects)
-        self._bd_words(st.tr.words, t.fills.at, kv0[words.su[t.fills.kind, t.fills.sub]] + t.fills.base + f[:, 0] * T,
+        self.bd_words(st.tr.words, t.fills.at, kv0[words.su[t.fills.kind, t.fills.sub]] + t.fills.base + f[:, 0] * T,
                        f[:, 1] * T)
         if t.parts.at.size:
             seqs = np.array([q.seq for q in parts], np.int64)
-            self._bd_words(st.tr.words, t.parts.at, kv0[seqs[t.parts.part]] + t.parts.offset, t.parts.nbytes)
+            self.bd_words(st.tr.words, t.parts.at, kv0[seqs[t.parts.part]] + t.parts.offset, t.parts.nbytes)
         if not self._tails(st, parts, words, kv0, ahead):
             return False
         # (the record drains: from the KV head's group 0 or ring, offset, bytes)
         r = words.ro[t.recs.kind, t.recs.sub, t.recs.i]
         base = np.take_along_axis(t.recs.base, r[:, :1], 1)[:, 0]
-        self._bd_words(st.tr.words, t.recs.at, kv0[words.su[t.recs.kind, t.recs.sub]] + base + r[:, 1], r[:, 2])
+        self.bd_words(st.tr.words, t.recs.at, kv0[words.su[t.recs.kind, t.recs.sub]] + base + r[:, 1], r[:, 2])
         self._patch_more(st, parts)
         st.tr.flush_lines(self._patch_lines(st))
         return True
@@ -667,6 +684,37 @@ class AttentionOverlay(ModelOverlay):
             at = np.concatenate([t.fills.at, t.parts.at, t.tails.at, t.recs.at, self._more_bds(st)]).astype(np.int64)
             st.lines = np.unique((4 * (at[:, None] + np.arange(3))) & ~63)
         return st.lines
+
+    # ------------------------------------------------------------------
+    # Run
+    # ------------------------------------------------------------------
+
+    def step(self, x: np.ndarray, position: int | tuple[Part, ...], *, logits: bool = True) -> np.ndarray | None:
+        """One step of S = len(x) <= 4 token slots: x (S, hidden) the embeddings at positions position .. position + S
+        - 1 of the selected sequence (the positions before are cached), or of several sequences' slots: ``position``
+        their parts (``decode.step.Part``: x's rows in the parts' order, each sequence's rows at that sequence's next
+        positions). Returns the logits (S, vocab) bf16 (a view of the NPU's buffer, valid until the next step), or
+        without ``logits`` None (only the model's states are updated)."""
+        x = np.asarray(x, np.float32).reshape(-1, self.H)
+        S = x.shape[0]
+        assert 1 <= S <= SLOTS
+        if self._metas_s != (S, self.start):
+            self._metas(S)
+        self._write_step(x, S)
+        return self._run(S, position, logits)
+
+    def _write_step(self, x: np.ndarray, S: int) -> np.ndarray | None:
+        """A step's x from the host: the slots' residual slices (``_write_loadr``) and the first phase's input, returned
+        as written (``protocol.interleave``, as bytes)."""
+        self._write_loadr(x)
+        xi = interleave(x, packed_slots(S)).view(np.uint8).reshape(-1)
+        self._write_input(self.inp[self.phases()[0]][0], xi)
+        return xi
+
+    def hidden(self, L: int = -1, slot: int = 0) -> np.ndarray:
+        """The residual stream that layer L's qkv phase (-1: the LM head) read in the last step, of a slot (its bf16
+        copy, as fp32)."""
+        return self._read_input(self.inp[self._input(L)][0], slot, self.H)
 
     # ------------------------------------------------------------------
     # Readbacks
@@ -758,14 +806,14 @@ class AttentionOverlay(ModelOverlay):
 
     def residual(self, slot: int = 0) -> np.ndarray:
         """The last step's residual stream after the last layer (the LM header's update), bf16 values as fp32."""
-        off, sp = self.final + XB + XPAY, packed_slots(self._last_s)
+        off, sp = self.final + XB + XPAY, packed_slots(self.last_s)
         self.dev.fetch("ACT", off, 4 * sp * self.H)
         v = self.dev.view("ACT")[off:off + 4 * sp * self.H].view(np.uint16).reshape(-1, 2, sp, 8)[:, 1, slot]
         return np.ascontiguousarray(v.reshape(-1)).view(bfloat16).astype(np.float32)
 
     def residuals(self, S: int) -> np.ndarray:
         """``residual`` of the last step's first S slots (S, hidden): copies."""
-        off, sp = self.final + XB + XPAY, packed_slots(self._last_s)
+        off, sp = self.final + XB + XPAY, packed_slots(self.last_s)
         self.dev.fetch("ACT", off, 4 * sp * self.H)
         v = self.dev.view("ACT")[off:off + 4 * sp * self.H].view(np.uint16).reshape(-1, 2, sp, 8)[:, 1, :S]
         return np.ascontiguousarray(v.transpose(1, 0, 2)).reshape(S, self.H).view(bfloat16).astype(np.float32)

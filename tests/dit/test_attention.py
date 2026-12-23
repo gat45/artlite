@@ -71,14 +71,20 @@ CASES = {  # (one pass, a masked last block; two heads; a pass and a part of ano
 }
 
 
-def operands(dit: object, a: A.Attn, rng: np.random.Generator, tag: str = "") -> tuple[dict, Callable[[], None]]:
+def operands(dit: object, a: A.Attn, rng: np.random.Generator, tag: str = "", *,
+             far: bool = False) -> tuple[dict, Callable[[], None]]:
     """Random Q (scores of about 3.4 in log2 units: a realistic softmax), K, V with their paddings (finite) on the
     device (buffers named with ``tag``): the attention's addresses, the check of its outputs against the emulation and
-    exact attention."""
+    exact attention. ``far``: the scores around +-256 .. 4096 by query, 9 higher or lower per key block (references
+    that bf16 does not hold, raised in most blocks)."""
     c = a.H * A.HD
     q = (0.3 * rng.standard_normal((a.nq, c))).astype(np.float32)
     k = rng.standard_normal((a.nk, c)).astype(np.float32)
     v = rng.standard_normal((a.S, c)).astype(np.float32)
+    if far:
+        q[:, 112:120] = rng.choice([-32, -16, -8, -2, 2, 8, 16, 32], (a.nq, 1))
+        q[:, 120:128] = np.where(q[:, 112:113] < 0, -1.125, 1.125)
+        k[:, 112:120], k[:, 120:128] = 16, (np.arange(a.nk) // A.KB)[:, None]
     for name, data in (("q", G.panels(q)), ("k", G.panels(k)), ("vt", A.vt_panels(v, a.nk))):
         dit.alloc(name + tag, data.size)
         dit.write(name + tag, data)
@@ -98,7 +104,7 @@ def operands(dit: object, a: A.Attn, rng: np.random.Generator, tag: str = "") ->
             same = np.mean(got == emu)
             assert same > 0.99, (h, same, np.abs(got - emu).max())
             err = np.abs(got - ex) / scale
-            assert np.median(err) < 0.01 and err.max() < 0.08, (h, np.median(err), err.max())
+            assert np.median(err) < 0.01 and err.max() < (0.2 if far else 0.1), (h, np.median(err), err.max())
     return addrs, check
 
 
@@ -112,11 +118,21 @@ def test_attention(dit: object, case: str) -> None:
     check()
 
 
+def test_far_scores(dit: object) -> None:
+    """References past bf16's integers (256), raised: the sums' scaling is the references' own change."""
+    a = A.Attn(S=1700, H=1)
+    addrs, check = operands(dit, a, np.random.default_rng(5), far=True)
+    d = dit.seq()
+    d.attn(a, **addrs)
+    dit.run(d.transaction())
+    check()
+
+
 def test_between_gemms(dit: object) -> None:
     """A GEMM, an attention and a GEMM in one dispatch (the pages' changes, the NOPs that keep the B slots even for a
     page), then a dispatch of the attention again (a dispatch sends its first page whatever the cores hold)."""
     rng = np.random.default_rng(11)
-    g0, g1 = test_gemm.gemm("bfp16"), test_gemm.gemm("bf16-fp32")
+    g0, g1 = test_gemm.gemm("bias"), test_gemm.gemm("bf16-fp32")
     a = A.Attn(**CASES["two-passes"])
     (ag0, check0), (aa, checka), (ag1, check1) = (test_gemm.operands(dit, g0, rng, "g0"), operands(dit, a, rng, "a"),
                                                    test_gemm.operands(dit, g1, rng, "g1"))

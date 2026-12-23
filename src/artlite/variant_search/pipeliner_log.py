@@ -10,9 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import settings
-
-POSTPIPELINER_MAX_II = 60  # llvm-aie's -aie-postpipeliner-maxii default: no larger II is tried
-POSTPIPELINER_MAX_TRY_II = 20  # -aie-postpipeliner-maxtry-ii default: IIs tried from ResMII up
+from ..measure_ii.diagnosis import MAX_II, MAX_TRIES
 
 
 def debug_compiler() -> str | None:
@@ -99,7 +97,7 @@ class PipelinerTrace:
         mark = "'" if count and number >= count else ""
         return f"SU{base}{mark} {opcode.split('_')[0] if short else opcode}"
 
-    def describe(self, *, max_ii: int = POSTPIPELINER_MAX_II) -> list[str]:
+    def describe(self, *, max_ii: int = MAX_II) -> list[str]:
         """What the post-pipeliner tried and why each II failed."""
         if self.not_candidate:
             return [f"not a post-pipeliner candidate: {'; '.join(self.not_candidate)}"]
@@ -117,8 +115,8 @@ class PipelinerTrace:
             head += f" -> II {final.ii} ({final.mode})"
         elif tried[-1] >= max_ii:
             head += f": no schedule; stopped at -aie-postpipeliner-maxii={max_ii}"
-        elif len(tried) >= POSTPIPELINER_MAX_TRY_II:
-            head += f": no schedule; stopped after -aie-postpipeliner-maxtry-ii={POSTPIPELINER_MAX_TRY_II} IIs"
+        elif len(tried) >= MAX_TRIES:
+            head += f": no schedule; stopped after -aie-postpipeliner-maxtry-ii={MAX_TRIES} IIs"
         else:
             head += ": no schedule"
         lines = [head + (f" ({'; '.join(self.notes)})" if self.notes else "")]
@@ -275,8 +273,11 @@ def parse_postpipeliner_log(lines: Iterable[str]) -> dict[tuple[str, int], Pipel
     return traces
 
 
+TRACE_TIMEOUT = 1800  # seconds of a debug build's compile
+
+
 def trace_postpipeliner(
-    source: Path, clang_cmd: Sequence[str], *, compiler: str, timeout: float = 1800
+    source: Path, clang_cmd: Sequence[str], *, compiler: str
 ) -> tuple[dict[tuple[str, int], PipelinerTrace], str | None]:
     """Compile with the debug build and parse its post-pipeliner trace (streamed: the log has millions of
     lines). Returns the traces and an error (None when the compile worked)."""
@@ -291,7 +292,7 @@ def trace_postpipeliner(
         "-debug-only=postpipeliner,postpipeliner-summary,sched-blocks",
     ]
     process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
-    timer = threading.Timer(timeout, process.kill)  # (compile only: no NPU context to protect)
+    timer = threading.Timer(TRACE_TIMEOUT, process.kill)  # (compile only: no NPU context to protect)
     timer.start()
     tail: list[str] = []
 

@@ -50,6 +50,7 @@ from unittest import mock
 import numpy as np
 
 from artlite import _native, txn
+from artlite.decode import route as moe_route
 from artlite.decode.image import TileImage
 from artlite.gguf_model import GGUFFile
 from artlite.hf_model import open_weights
@@ -61,6 +62,8 @@ from artlite.model_config import (
     decision_mmproj,
     flint_gguf,
     gemma_gguf,
+    inkling_gguf,
+    inkling_mmproj_of,
     lfm3_gguf,
     lfm3a_mmproj,
     lfm3vl_mmproj,
@@ -78,7 +81,6 @@ from artlite.model_config import (
     swift_gguf,
     unsloth_qwen_gguf,
 )
-from artlite.moe import route as moe_route
 from artlite.operators import cdo
 
 BASE = 1 << 40  # the first buffer's device address (then STRIDE apart: every buffer fits, addresses stay < 2^48)
@@ -155,14 +157,18 @@ class _Kernel:
 
 class _Program:
     def __init__(self, device: _Device, log: _Log, insts_path: str):
-        self._device, self._ctx, self.insts_path = device, None, insts_path
+        self.device, self.context, self.insts_path = device, None, insts_path
+        self.overlay_stale = False
         self._k = _Kernel(log)
 
-    def _ensure_loaded(self) -> None:
+    def ensure_loaded(self) -> None:
         pass
 
-    def _kernel(self) -> _Kernel:
+    def kernel(self) -> _Kernel:
         return self._k
+
+    def watch(self, words: Iterable[tuple[int, int, int]]) -> None:  # (a hang's report: none here)
+        pass
 
 
 @contextlib.contextmanager
@@ -180,7 +186,7 @@ def fake_npu(*, digests: bool = True) -> Iterator[Callable[[object], _Log]]:
         dev, log = _Device(), _Log(digests)
 
         def attach(op: object) -> _Log:
-            op._program = _Program(dev, log, empty.name)
+            op.program = _Program(dev, log, empty.name)
             op.check_endpoints = lambda insts: None  # (the compiled design's: none here)
             op.page_store = lambda: None  # (code pages: linked from the compiled design)
             return log
@@ -201,9 +207,9 @@ def fake_vision(cache: str | None = None) -> Iterator[_Log]:
     dev, log = _Device(), _Log()
 
     def overlay_device(op: object, **kw: object) -> object:
-        if not isinstance(op._program, _Program):
+        if not isinstance(op.program, _Program):
             op.compile()
-            op._program = _Program(dev, log, op._program.insts_path)
+            op.program = _Program(dev, log, op.program.insts_path)
         return real(op, **kw)
 
     with contextlib.ExitStack() as stack:
@@ -583,16 +589,14 @@ def _qwen(path: str, *, draft: str | None = None, dflash: str | None = None, spi
     the model's)."""
     def run(attach: Callable[[object], _Log]) -> None:
         from models.qwen35.draft import QwenDraft, draft_formats, draft_gate_up
-        from models.qwen35.image import QwenImage
         from models.qwen35.overlay import QwenOverlay
-        from models.qwen35.qwen import block_drafter, dflash_taps, drafts_eight
+        from models.qwen35.qwen import app_image, block_drafter, drafts_eight
 
         gguf = open_weights(path)
         mtp = GGUFFile(draft) if draft else None
         if dflash:  # (the image ``NpuQwen`` lays out: the drafter's head rows; DSpine's model on the design of 16 slots)
             cfg = QwenConfig.from_gguf(gguf)
-            image = QwenImage(gguf, cfg, mtp=False, dflash=dflash_taps(dflash), **(
-                {"sixteen": True} if spine else {"eight": drafts_eight(gguf, cfg)}))
+            image = app_image(gguf, cfg, mtp=False, dflash=dflash, eight=drafts_eight(gguf, cfg))
             ov = QwenOverlay(gguf, max_positions=4096, image=image, drafts=True, slots=16 if spine else None)
         elif draft is not None:
             ov = QwenOverlay(gguf, max_positions=4096, drafts=True, formats=draft_formats(mtp) if mtp else (),
@@ -708,9 +712,10 @@ def _image(rng: np.random.Generator, w: int, h: int) -> object:
     return Image.fromarray(rng.integers(0, 256, (h, w, 3), np.uint8))
 
 
-def _vision(pkg: str, sizes: tuple[tuple[int, int], ...], *, video: tuple[int, int] | None = None
-            ) -> Callable[[str], Callable[[_Log], None]]:
-    """An image encoder's run: images of ``sizes`` (w, h); ``video``: then 3 frames of that size (two pairs)."""
+def _vision(pkg: str, sizes: tuple[tuple[int, int], ...], *, video: tuple[int, int] | None = None,
+            frames: int = 3) -> Callable[[str], Callable[[_Log], None]]:
+    """An image encoder's run: images of ``sizes`` (w, h); ``video``: then ``frames`` frames of that size (in pairs, an
+    odd last one alone)."""
     def make(path: str) -> Callable[[_Log], None]:
         def run(log: _Log) -> None:
             npu = importlib.import_module(f"models.{pkg}.npu")
@@ -721,8 +726,8 @@ def _vision(pkg: str, sizes: tuple[tuple[int, int], ...], *, video: tuple[int, i
                 log.label = f"image {w}x{h}"
                 enc.embeddings(_image(rng, w, h))
             if video is not None:
-                log.label = f"video 3 frames {video[0]}x{video[1]}"
-                enc.pairs(rng.integers(0, 256, (3, video[1], video[0], 3), np.uint8))
+                log.label = f"video {frames} frames {video[0]}x{video[1]}"
+                enc.pairs(rng.integers(0, 256, (frames, video[1], video[0], 3), np.uint8))
 
         return run
 
@@ -789,6 +794,9 @@ MEDIA_APPS: dict[str, tuple[str, Callable[[str], Callable[[_Log], None]]]] = {
     "qwen3vl-d3-lite": (decision_mmproj("d3-lite"), _vision("qwen3vl", ((224, 224), (640, 480)))),
     "minicpmv-4.7": (minicpmv_mmproj(), _vision("minicpmv", ((448, 448), (1024, 640)))),
     "lfm3vl-2B": (lfm3vl_mmproj(), _vision("lfm3vl", ((256, 256), (640, 480)), video=(320, 256))),
+    "lfm3vl-2B-packed": (lfm3vl_mmproj(), _vision("lfm3vl", ((256, 256),), video=(256, 224), frames=5)),  # (two pairs
+    # of 56 tokens a run: ``Layout.two``)
+    "inkling2v": (inkling_mmproj_of(inkling_gguf()) or "", _vision("inkling2v", ((224, 224), (640, 480)))),
     "lfm3a-audio-2B": (lfm3a_mmproj(), _audio),
     "sd15": (sd15_dir(), lambda path: _diffusion(path)),
 }
@@ -1107,7 +1115,7 @@ def dump_apps(out: str, *, libraries: bool, only: str | None) -> int:
     """``dump`` / ``dump_libraries`` of each selected app in a process of its own (``--app``), ``ARTLITE_COMPILE_JOBS``
     at a time (default: one per CPU), numpy's BLAS on one thread in each: a process's BLAS starts a thread per CPU,
     and the processes' threads together stall each other (a PARO image's inverses: 47 s alone, 47 min among 32 such
-    processes). Their builds share the machine's CPUs (``parallel_compile.cpus``). Returns the failed processes'
+    processes). Their builds share the machine's CPUs (``admission.cpus``). Returns the failed processes'
     count."""
     from concurrent.futures import ThreadPoolExecutor, as_completed
 

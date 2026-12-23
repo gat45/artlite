@@ -70,9 +70,9 @@ def _gguf(quant: str, size: str) -> GGUFFile | HfModel:
 
 
 def _tokens(n: int) -> list[int]:
-    from models.llama.tokenizer import load_tokenizer
+    from models.tokenizer import BpeTokenizer
 
-    return load_tokenizer(llama_gguf("Q4_K_M", "1B")).encode(essay("addiction.txt"))[:n]
+    return BpeTokenizer(GGUFFile(llama_gguf("Q4_K_M", "1B"))).encode(essay("addiction.txt"))[:n]
 
 
 # (Qwen3: hi + lo K only; with single K blocks the roundings of its K, whose dims span ~1e5 within a block, follow the
@@ -113,7 +113,8 @@ def test_llama_decode_steps(case: str, kv_k: str) -> None:
             keep("logits", logits[s], want[p + s])
             keep("lm_in", ov.hidden(-1, s), trace["r"][p + s])
             for L in layers:
-                keep(f"attn.{L}", ov.attn_out(L, s), trace[f"attn.{L}"][p + s])
+                rg = ov._o_inputs(L)[0]  # (the attention's output o: heads hd)
+                keep(f"attn.{L}", ov._read_input(rg, s, rg.K), trace[f"attn.{L}"][p + s])
         p += n
     assert len(ov._steps)
     r0 = (len(ids) - 1) // 8 * 8  # (the last record: its values in the ring)

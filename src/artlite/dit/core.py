@@ -10,7 +10,7 @@ A command is one B slot: the header words ``C_*`` (the core copies the first ``C
 - ``K_NOP``: N_JUNK junk A objects taken and given back (the host's parity fillers: ``device.Dispatch``);
 - ``K_GEMM`` (with C_F32 ``K_GEMMF``, with ``O_QKV`` ``K_QKV``, with ``O_SITU`` ``K_SITU``: each kind its page): C_NPASS
   passes of 128 output channels (C_F32: 64, the C tile fp32) for the column's tiles: a pass p below the column's phase
-  (C_PHASE + the column, the word ``WS_COL`` of the workspace) is the last passes' of its previous tile of C_NBRLO
+  (C_PHASE + the column, the word ``EXT_COL`` of the pager's state) is the last passes' of its previous tile of C_NBRLO
   bands, the others are its tile's of C_NBR bands (m = 16 bands tokens; ``gemm.Gemm.phase``). Per pass:
   C_JUNK0 (the first pass) / C_JUNK (the others) junk A objects taken and given back (the host's A / B parity: ``seq``),
   C_HDR header B slots (the pass's vectors, copied to the workspace after the command words: bf16 [3][128] (a bias or
@@ -27,22 +27,21 @@ A command is one B slot: the header words ``C_*`` (the core copies the first ``C
   - ``O_BF16``: the C tile as bf16 row blocks, one output chunk each (two halves of 1152 B: [block 4][cb 2][token 8]
     [ch 8], the pass's channel 64 half + 16 block + 8 cb + ch, then 128 B of padding; C_F32: a band a chunk, its two
     row blocks of 64 channels the halves);
-  - ``O_BFP16``: its bfp16 panels, a band an output chunk ([k-step 16][half 2]: the next GEMM's A layout; C_F32: two
-    bands a chunk, [k-step 8][half 2] each);
   - ``O_RES``: the residual update x' = bf16(x + bf16(C) gate) with x the pass's residual (``gemm.Gemm.nres`` A objects
     after the k-tiles: three row blocks an object, each as an ``O_BF16`` chunk; C_F32: six row blocks of 64 channels,
     with C_PART three, each followed by its partial P, the other K part's bf16 C: x' = bf16(x + bf16(C + P) gate)), as
     ``O_BF16`` chunks, each row block's sums of x'^2 so far (over the core's passes of the tile: the record) in its
     chunk's last 128 B of padding (fp32 [8]; the last pass's are the core row's sums, which a C_NORM GEMM reads); then
-    the bfp16 panels of bf16(x' times the next norm's factors) (``O_BFP16`` chunks: the two roundings of the official
-    forward's bf16 norm output and of the GEMM operand);
+    the bfp16 panels of bf16(x' times the next norm's factors) (the two roundings of the official forward's bf16 norm
+    output and of the GEMM operand), a band an output chunk ([k-step 16][half 2]: the next GEMM's A layout; C_F32: two
+    bands a chunk, [k-step 8][half 2] each);
   - ``O_QKV`` (the attention's Q, K and V^T, ``gemm.Out.QKV``): per the pass's kind (its header's word ``H_KIND``) Q
     (``QKV_Q``) or K (``QKV_K``): each token's RMS norm over the pass's 128 channels (a head) in place, n =
     bf16(bf16(c r) w) with w the header's first vector and r = 1 / sqrt(mean c^2 + ``EPS``) times the pass's scale
     (``H_SCALE``: Q's log2(e) / sqrt(128), the scores in log2 units), then the rotation of the pairs (i, i + 64) by the
     tokens' cos and sin (bf16 tables in C_NKR A objects after the k-tiles: ``gemm.rope_pieces``) less the header's
     third vector (K's mean key c: K smoothing, exact for any c; Q's zeros) as bf16; K's sums per channel (fp32 [128])
-    as an output chunk; then ``O_BFP16`` chunks; or V (``QKV_V``): the C_NKR objects given back, the 8 x 8
+    as an output chunk; then bfp16 panels as ``O_RES``'s; or V (``QKV_V``): the C_NKR objects given back, the 8 x 8
     sub-blocks' transposes as bfp16 chunks, a band a chunk [d-band 8][key panel 2][half 2] (blocks of 8 tokens a
     channel: ``attn``'s V^T panels);
   - ``O_SITU`` (the gate / up projection): the pass's 128 channels 64 hidden channels' up (the C tile's even 16-channel
@@ -54,16 +53,18 @@ A command is one B slot: the header words ``C_*`` (the core copies the first ``C
   blocks of 64. A_ROLE 0 (core rows 0, 2): the core's B slots hold the key blocks; 1 (rows 1, 3): the V^T blocks; each
   core reads the other operand in its partner's slot (rows 0 and 1, 2 and 3: the slot at the same address in the
   neighbour's memory), handed over by core locks 6 (R: its block landed; a K block once the core's own first Q K^T is
-  done, so that each core's Q K^T runs while its partner's P and P V do: two cores reading one block in the same cycles
-  stall on its region's banks; the partner's taken before reading) and 7 (D: the partner's given once read; its own
-  taken before its slot is given back). Per execution Q (an A object: 3 pairs of
-  row blocks, ``design.ATT_QP`` bytes apart) and a junk A object, the scratch (``design.ATT``: a pair's fp32 S, its P
-  panels, l); O fp32 in the C tile, the rows' references -m bf16 in the workspace after the command words. Per block and
-  pair: S = Q K^T (fp32), in the last block (A_MASKED) A_MASK's offsets (``attn.MASKED`` past the sequence) added, P =
-  kmath's chord2 of S - m as bfp16 blocks of 8 keys; where a vexp2(S - m) reaches 2^ATT_T (and in each pass's first
-  block) the pair's references rise to the rows' maxima of bf16(S) rounded to integers plus 1 (O and l times 2^(m -
-  m'), exactly, on the MMUL) and P is computed again; l += P's row sums, O += P V. Then per pair an output chunk: O / l
-  as bfp16 panels [d-block 16] [row block 2] (the o GEMM's A layout).
+  done, so that two cores never read a K block in the same cycles, which stall on its region; the partner's taken before
+  reading) and 7 (D: the partner's given once read; its own taken before its slot is given back). Per execution Q twice
+  (two A objects: 3 pairs of row blocks, ``design.ATT_QP`` bytes apart), one in each of the regions 2 and 3: a block
+  reads the copy outside the region of its B slot. Per block and pair of row blocks: A = bf16(Q K^T - m), the rows'
+  references -m bf16 biases, in the last block (A_MASKED) A_MASK's offsets (``attn.MASKED`` past the sequence) added; P
+  = vexp2(A), the chord 2^n (1 + f) of 2^A, as bfp16 blocks of 8 keys, l += P's row sums; O += P V. Where a lane's sum
+  of P (8 of the block's keys, one per key panel) reaches 2^ATT_T (and in each pass's first block) the references rise
+  to the rows' maxima of A rounded to integers plus 1 (as bf16, rounded up; O and l times 2^(m - m'), exactly, on the
+  MMUL) and the pair is computed again. The references are integers so that the chord's error (0 .. 6.1%, periodic in
+  A) has a row's own phase and averages out over the rows. A and P are in the output slots (the last execution's
+  outputs drained first), l's tiles there, in the record and the workspace, O fp32 in the C tile. Then per pair an
+  output chunk: O / l as bfp16 panels [d-block 16] [row block 2] (the o GEMM's A layout).
 
 - ``K_CONV`` (``conv.Conv``): a convolution's strips; per strip (V_NTC strip columns, the column's V_R rows) and pass
   (V_NPASS): C (fp32 [band 4 tokens 16][96]) := the bias (the command's header slot), per row tap (V_NRT) and 64-channel
@@ -92,7 +93,6 @@ from ..gemm.mac import render_mac
 from ..operators import paging, templating
 from ..operators.kernel_source import kernel_prefix
 from ..operators.kmath import SITU_TABLE
-from ..operators.kmath.exponent import CHORD2_C
 from ..operators.words import WordMap
 
 CMD_WORDS = 64
@@ -106,7 +106,7 @@ GEMM = CMD.kind("gemm")
 (C_NBR, C_KPO, C_NPASS, C_NKT, C_OUT, C_F32, C_JUNK0, C_JUNK, C_HDR, C_NORM, C_BIAS, C_NBW, C_NKB, C_PART,
  C_NBRLO, C_NKR, C_INVN) = GEMM.words("C_NBR C_KPO C_NPASS C_NKT C_OUT C_F32 C_JUNK0 C_JUNK C_HDR C_NORM C_BIAS C_NBW "
                                       "C_NKB C_PART C_NBRLO C_NKR C_INVN", at=1)
-O_BF16, O_BFP16, O_RES, O_QKV, O_SITU = GEMM.values("O_BF16 O_BFP16 O_RES O_QKV O_SITU", of="out")
+O_BF16, O_RES, O_QKV, O_SITU = GEMM.values("O_BF16 O_RES O_QKV O_SITU", of="out")
 H_KIND, H_SCALE = 64, 65  # (O_QKV: words of the pass's vectors, in the second: the pass's kind, its scale (fp32))
 QKV_Q, QKV_V, QKV_K = 1, 2, 3
 EPS = 1e-6  # (the RMS norms': MOSS-Image's, the heads' q_norm / k_norm and the blocks')
@@ -132,13 +132,13 @@ MASKED = -65536.0  # (a masked key's score offset: K_ATTN's past the sequence, K
 # (the page whose entry ``{P}_ext_<name>`` runs a command kind)
 PAGES = {K_GEMM: "gemm", K_GEMMF: "gemmf", K_QKV: "qkv", K_SITU: "situ", K_ATTN: "attn", K_CONV: "conv",
          K_GNA: "gna", K_VATT: "vatt"}
-ATT_T = 8  # (K_ATTN raises a pair's references where a vexp2(S - m) reaches 2^ATT_T: chord2's P is accurate to 3.6%
-# for |S - m| <= 8, ``kmath.exponent``, and few scores pass the references, so MOSS-Image's attention outputs are as
-# accurate as with a threshold of 2 (1.2%); a raise (~1200 cycles, which the other cores of its key blocks wait for)
-# comes in 0.2% of a pair's blocks instead of 11% (random scores))
+ATT_T = 8  # (K_ATTN raises a pair's references where 8 of a block's P (a lane's keys) sum to 2^ATT_T: the bf16 A of a
+# score that counts is within 2^-6 of S - m (|A| <= 8), and few scores pass the references; a raise costs ~1200 cycles,
+# which the other cores of its key blocks wait for)
 VEC_WORDS = 320  # (the pass's vectors in the workspace, after the command: bf16 [3][128], fp32 [128])
 assert 2 * SITU_TABLE <= 4 * VEC_WORDS  # (O_SITU's table over the pass's vectors, read by then)
-WS_COL = CMD_WORDS + VEC_WORDS  # (the workspace word holding the core's column: the transaction writes it, ``seq``)
+EXT_COL = paging.STATE_WORDS  # (the word after the pager's state holds the core's column: the transaction writes it,
+# ``seq``)
 
 
 def consts() -> dict[str, int]:
@@ -147,12 +147,11 @@ def consts() -> dict[str, int]:
 
 
 P = kernel_prefix("dit")  # (the kernels' names: ``kernel_source``)
-WINS = ("mac", "macl", "epi", "pass", "pass0", "passl", "gemm", "nomac", "attn", "ablk", "apair", "apre", "aout",
-        "noatt", "noraise", "araise")  # (pass0 / passl: a tile's first / last pass, macl: the last pass's MAC calls;
-# nomac: no MAC, an ablation; attn: an attention command, ablk: its key blocks, apair: a block's arithmetic (no lock
-# waits), apre: a pass's start to its first block's data, aout: its epilogue, araise: a pair's raises (their count and
-# cycles); noatt: the whole command without the blocks' arithmetic, noraise: without raises after a pass's first block,
-# ablations)
+WINS = ("mac", "macl", "epi", "pass", "pass0", "passl", "gemm", "nomac", "attn", "ablk", "apair", "apre", "aout", "aqk",
+        "app", "apv")  # (pass0 / passl: a tile's first / last pass, macl: the last pass's MAC calls; nomac: no MAC, an
+# ablation; attn: an attention command, ablk: its key blocks, apair: a block's arithmetic, aqk / app / apv: a pair's
+# Q K^T, P and P V (the first block and a masked last one: P V only), apre: a pass's start to its first block, aout: its
+# epilogue)
 
 _SRC = templating.load("artlite/dit/core.cc.jinja")
 
@@ -162,7 +161,7 @@ def _macs() -> tuple[str, str, str]:
     from . import design as d
     return (render_mac(name=f"{P}_macb", k=d.KT, nbr_arg=True, pats=True, c_row=512),
             render_mac(name=f"{P}_macf", k=d.KT, f32=True, nbr_arg=True, pats=True, c_row=512),
-            render_mac(name=f"{P}_macc", k=d.KT, f32=True, nbr_arg=True, pats=True, c_row=128))
+            render_mac(name=f"{P}_macc", k=d.KT, f32=True, nbr_arg=True, pats=True, c_row=128, c2_bank="d"))
 
 
 def source(*, win: str = "") -> str:
@@ -174,6 +173,7 @@ def source(*, win: str = "") -> str:
     return _SRC.render(p=P, macb=macb, macf=macf, macc=macc, win=win, CMD_WORDS=CMD_WORDS, VEC_WORDS=VEC_WORDS, Q=d.Q,
                        pager=paging.source(P, wake=d.L_WAKE, send=d.L_SEND, nslots=4), header=paging.header(),
                        lock_base=paging.LOCK_BASE, L_DONE=d.L_DONE, PAGES=PAGES,
-                       OCH=d.OCH, M_BF16=d.M_BF16, C_HALF=d.C_HALF, WS=d.WS, AB=d.AB, R2=d.L1["r2"], WS_COL=WS_COL, A_OBJ=d.A_OBJ,
-                       ATT_P=d.ATT["p"], ATT_L=d.ATT["l"], ATT_QP=d.ATT_QP, ATT_T=ATT_T, MASKED=MASKED, ch2c=CHORD2_C,
-                       H_KIND=H_KIND, H_SCALE=H_SCALE, QKV_V=QKV_V, QKV_K=QKV_K, EPS=EPS, SITU_LB=SITU_LB, **consts())
+                       OCH=d.OCH, M_BF16=d.M_BF16, C_HALF=d.C_HALF, WS=d.WS, AB=d.AB, L1=d.L1, R2=d.L1["r2"],
+                       EXT_COL=EXT_COL, A_OBJ=d.A_OBJ, ATT_P=d.ATT["p"], ATT_L=d.ATT["l"], ATT_QP=d.ATT_QP, ATT_T=ATT_T,
+                       MASKED=MASKED, H_KIND=H_KIND, H_SCALE=H_SCALE, QKV_V=QKV_V, QKV_K=QKV_K, EPS=EPS,
+                       SITU_LB=SITU_LB, **consts())

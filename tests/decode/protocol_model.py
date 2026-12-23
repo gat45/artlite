@@ -180,7 +180,7 @@ class Streams:
         tasks = stream_tasks(words)
         x_tasks: list[list[Task]] = [[] for _ in range(COLS)]
         a_tasks: list[list[Task]] = [[] for _ in range(COLS)]
-        packet = getattr(op, "PACKET", {})
+        packet = op.PACKET
         for t in tasks:
             for name, per in (("X", x_tasks), ("A", a_tasks)):
                 if (t.direction, t.channel) == op.ENDPOINTS[name]:
@@ -528,12 +528,12 @@ def check(op: object, words: np.ndarray, mem: Memory, *, cores: list[ModelCore] 
 def checked(op: object, log: list[Exception] | None = None) -> Iterator[None]:
     """Within: every dispatch of ``op``'s fake program (``txn_dump.fake_npu``'s, attached) checked (``check``) on its
     buffers; an error raised at the dispatch, or (``log``) collected."""
-    k = op._program._kernel()
+    k = op.program.kernel()
     real = k.dispatch
     state: dict[int, tuple[MainCore, list[ModelCore]]] = {}
 
     def dispatch(insts: object, buffers: list[object], **kw: object) -> None:
-        w = insts.map().view(np.uint32)[int(kw.get("instr_offset", 0)) // 4:]
+        w = insts.map().view(np.uint32)
         words = w[:int(w[3]) // 4].copy()
         try:
             check(op, words, Memory(buffers), state=state)

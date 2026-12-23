@@ -50,7 +50,7 @@ of one of its sequence, bit for bit.
 import numpy as np
 from ml_dtypes import bfloat16
 
-from artlite.decode.attn import Attn, rope_tables, score_bits
+from artlite.decode.attn import Attn, rope_tables
 from artlite.decode.attn_overlay import AttentionOverlay, CacheKind, CacheUse
 from artlite.decode.model import InputRegion, Snapshot
 from artlite.decode.protocol import (
@@ -156,7 +156,7 @@ class LfmOverlay(AttentionOverlay):
         """Byte offsets in ACT and KV; the headers' chain (each one's v and r sources)."""
         H = self.H
         self._layout = dict.fromkeys(("ACT", "KV"), 0)
-        take = self._take
+        take = self.take
         self.toks = (take("ACT", len(KINDS) * SLOTS * XB),)
         self.loadr = take("ACT", COLS * SLOTS * XB)
         for L, name in self.phases():
@@ -185,13 +185,9 @@ class LfmOverlay(AttentionOverlay):
         else:
             self._load_attention(L)
 
-    def _attention_scale(self, L: int) -> tuple[int, int]:
-        return score_bits(1 / np.sqrt(self.hd))
-
     def _qk_weights(self, L: int) -> dict[str, np.ndarray]:
         """(the q / k norms' weights per dim)"""
-        return {n: np.asarray(self.gguf.tensor(f"blk.{L}.attn_{n}_norm.weight").dequantize(), np.float32).reshape(-1)
-                .view(np.uint8) for n in ("q", "k")}
+        return self._qk_norms(L)
 
     def _load_conv(self, L: int) -> None:
         """A conv layer's regions of every sequence: the first object's metadata (F_CONV: the other cores skip the pass),
@@ -253,7 +249,7 @@ class LfmOverlay(AttentionOverlay):
                 self._vout(seq, st, phase, c)
             elif name == "gate_up":
                 ffn = self.cfg.intermediate_size // COLS
-                self._values_to(seq, c, (L, "down"), e0=ffn * c, n=ffn, S=S)
+                self.values_to(seq, c, (L, "down"), e0=ffn * c, n=ffn, S=S)
             elif name == "lm":
                 self._logits_out(seq, c, S)
 
@@ -270,7 +266,7 @@ class LfmOverlay(AttentionOverlay):
         The weights of the GEMV phases after it go first (A streams them while the operator cores run the conv)."""
         dev, S = self.dev, st.S
         if weights:
-            self._weight_run(seq, weights)
+            self.weight_run(seq, weights)
         seq.sync()  # (the in phase's rows in the rows objects)
         out, sp, rb = self.inp[(L, "out")][0], packed_slots(S), CV.region_bytes()
         for u, (a, n) in enumerate(st.subs[1]):
@@ -402,28 +398,15 @@ class LfmOverlay(AttentionOverlay):
                     kv[a:a + n] = 0
                     self.dev.flush("KV", a, n)
 
-    def step(self, x: np.ndarray, position: int | tuple[Part, ...], *, logits: bool = True) -> np.ndarray | None:
-        """One step of S = len(x) <= 4 token slots: x (S, hidden) the embeddings at positions position .. position + S
-        - 1 of the selected sequence (the positions before are cached), or of several sequences' slots: ``position``
-        their parts (``decode.step.Part``: x's rows in the parts' order, each sequence's rows at that sequence's next
-        positions). Returns the logits (S, vocab) bf16 (a view of the NPU's buffer, valid until the next step), or
-        without ``logits`` None (only the caches and histories are updated)."""
-        x = np.asarray(x, np.float32).reshape(-1, self.H)
-        S = x.shape[0]
-        assert 1 <= S <= SLOTS
-        if self._metas_s != (S, self.start):
-            self._metas(S)
-        act = self.dev.view("ACT")
-        self._write_loadr(x)
+    def _write_step(self, x: np.ndarray, S: int) -> np.ndarray | None:
+        """(and x in the first header's r slots)"""
+        xi = super()._write_step(x, S)
         sp = packed_slots(S)
-        xi = interleave(x, sp).view(np.uint8).reshape(-1)
-        first = self.phases()[0]
-        self._write_input(self.inp[first][0], xi)  # (the first layer's input: a plain one)
-        h0 = self.inp[self.first_header][0].off + XB + XPAY  # (the first header's r slots: x)
-        hx = act[h0:h0 + 4 * sp * self.H].reshape(self.H // 8, 2, 16 * sp)
+        h0 = self.inp[self.first_header][0].off + XB + XPAY
+        hx = self.dev.view("ACT")[h0:h0 + 4 * sp * self.H].reshape(self.H // 8, 2, 16 * sp)
         hx[:, 1] = xi.reshape(self.H // 8, 16 * sp)
         self.dev.flush("ACT", h0, 4 * sp * self.H)
-        return self._run(S, position, logits)
+        return xi
 
     def snapshot(self, position: int) -> Snapshot:
         """(and the conv histories: each region's rows, the last step's position and slots, ``conv_at``)"""
@@ -471,7 +454,7 @@ class LfmOverlay(AttentionOverlay):
         v and its partial sums there, its header r): v, r (bf16 values as fp32) and v's sum of squares (the columns'
         partial sums, fp32: the header's 1 / rms(v)). Its update r + v / rms(v) w_post, output-normed, is the LM head's
         input (``models.lfm.lfm.NpuLfm.audio_step``)."""
-        rg, sp = self.inp[(-1, "lm")][0], packed_slots(self._last_s)
+        rg, sp = self.inp[(-1, "lm")][0], packed_slots(self.last_s)
         o = rg.off + XB
         self.dev.fetch("ACT", o, XPAY + 4 * sp * self.H)
         act = self.dev.view("ACT")

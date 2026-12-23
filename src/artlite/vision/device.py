@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import os
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future
@@ -11,51 +10,44 @@ from concurrent.futures import Future
 import numpy as np
 
 from ..operators import paging
-from ..operators.design import COLS, ROWS
 from ..overlay import OverlayDevice, Transaction
 from . import core as K
 from . import design as D
+from .array import link_pages
 from .images import ImageStore
 from .roles import ROLES, SPECS
 from .seq import Seq
 
 
 def role_pages(work_dir: str) -> paging.Pager:
-    """The roles' pages (``roles.SPECS``: entries ``sd15_ext_<role>``, then the role's ``more``, called from the main loop
-    ``sd15_run``; the GEMM calls the epilogues named by ``RoleSpec.gemm_calls``) of the compiled design in ``work_dir``,
-    the same on every core."""
+    """The roles' pages (``roles.SPECS``: entries ``vision_ext_<role>``, then the role's ``more``, called from the main
+    loop ``vision_run``; the GEMM calls the epilogues named by ``RoleSpec.gemm_calls``) of the compiled design in
+    ``work_dir``, the same on every core."""
     p = K.P
     pages = {r: (f"{p}_ext_{r}", *(f"{p}_{e}" for e in SPECS[r].more)) for r in ROLES}
     gemm_calls = dict.fromkeys(f"{p}_{e}" for r in ROLES for e in SPECS[r].gemm_calls)
-    return paging.link(work_dir, pages=pages, pager=f"{p}_pg_self",
-                       calls={f"{p}_run": tuple(f"{p}_ext_{r}" for r in ROLES), f"{p}_gemm": tuple(gemm_calls)},
-                       roots=(f"{p}_main",), stack=D.STACK, cores=[(c, r + 2) for c in range(COLS) for r in range(ROWS)],
-                       state=D.L1["ext"], wake=D.L_WAKE)
+    return link_pages(work_dir, prefix=p, pages=pages, calls={f"{p}_gemm": tuple(gemm_calls)}, state=D.L1["ext"],
+                      wake=D.L_WAKE)
 
 
 class VisionDevice(ImageStore):
     """The compiled design, its DDR images by name (``ImageStore``), the roles' pages and the dispatches of ``seq.Seq``
     programs."""
 
-    def __init__(self, design: D.VisionDesign | None = None, *, layout: dict | None = None):
+    def __init__(self, *, layout: dict | None = None):
         """layout: another device's ``layout()`` (a cached build's): its buffers allocated together, before this one's
         own images take a chunk alone (``restore``)."""
-        self.design = design or D.VisionDesign()
+        self.design = D.VisionDesign()
         super().__init__(OverlayDevice(self.design))
         if layout is not None:
             self.restore(layout)
         self._packing: Future[None] | None = None  # (``pack_behind``)
-        self.pager = role_pages(os.path.dirname(self.dev._prog.insts_path))
+        self.pager = role_pages(self.dev.work_dir)
         nop = np.zeros(D.Q // 4, np.int32)
         nop[K.C_KIND] = K.K_NOP
         self.alloc("_nop", D.Q)
         self.write("_nop", nop.view(np.uint8))
-        self.pages = {}
-        for role in ROLES:
-            pg = self.pager.slots(role, words=D.Q // 4, n=2)
-            self.alloc(f"_page_{role}", pg.nbytes)
-            self.write(f"_page_{role}", pg)
-            self.pages[role] = self.address(f"_page_{role}")
+        self.pages = self.load_pages(self.pager, ROLES, words=D.Q // 4, n=2)
 
     def read(self, name: str, nbytes: int | None = None, offset: int = 0) -> np.ndarray:
         """An image's bytes, fetched from the device (after the packing in progress)."""

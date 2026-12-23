@@ -89,7 +89,11 @@ which also models the fp32 adder, bf16 rounding, and hi/lo products for precisio
   only on the fractional part, fixing it requires a range split anyway. When softmax only needs an unscaled `P`,
   combining two offset chords (`km.exp2(bias=0, prec="chord2")`: `vexp2(x) + vexp2(x + 1/2) / sqrt 2` — two `vexp2`
   calls, an add, and two products) cancels the chord error to within 1.2% of `2.068 * 2^x` for `|x| <= 2` (minimax
-  weights over `|x| <= 2` gave higher error on SD's UNet).
+  weights over `|x| <= 2` gave higher error on SD's UNet). One chord is enough where every row has a reference of its
+  own that is an integer: its error (0 .. 6.1%, periodic in the argument) then has each row's own phase, and the
+  division by the row's sum removes its mean. On MOSS-Image's DiT the velocities stay nearly as close to the official
+  ones as with two chords (512², guided: 7.98% against 7.74%) at 15% fewer cycles per block of keys
+  (`dit/core.cc.jinja`).
 - The gather: lane `k` of an instruction reads table `ab` (`k % 4 < 2`) or `cd`, with odd lanes 32 bytes further;
   offset bits `5:4` select the entry in a 64-byte group and bits `3:0` are ignored. Each table is therefore stored in
   4 copies: groups of 4 entries duplicated in `ab` and `cd`, placed in two 16 KB regions (`bank-conflicts.md`). Each
@@ -180,8 +184,8 @@ cycles and 3 KB like the SiLU table.
 
 No odd symmetry to fold: `ActTable(full=True)` tabulates `f` directly over `[-t_max, t_max]` (16 here), using the same
 range reduction as SiLU with `x + 48` in a binade of ULP 1/4 (129 segments) and clamping outside that range. Error is
-within 0.54 bf16 ULP with 99.9% correctly rounded (`test_sigmoid_lut`); runs in 1718 cycles instead of 10273 cycles per
-8 tokens of 256 gates (fp32 `exp2` + reciprocal).
+within 0.54 bf16 ULP with 99.9% correctly rounded (`tests/operators/test_kmath.py`'s `act-sigmoid`); runs in
+1718 cycles instead of 10273 cycles per 8 tokens of 256 gates (fp32 `exp2` + reciprocal).
 
 Sigmoids as bytes `round(255 s)` (Qwen4's HC gates, GemmQd `c_u8`): `km.SIGMOID255`, a table fitted to `255 sigmoid`,
 whose bf16 is the byte itself from 128 on (one rounding; below, a grid of 1/2 or finer rounded half to even). Bytes of

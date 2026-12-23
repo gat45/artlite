@@ -17,7 +17,7 @@ drafts for every lane: its rings per sequence, a lane's rows of the model's step
 next round injects them with its block, ahead of the lanes' joint step (``NpuSpark._rows_at``)."""
 
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 
 import numpy as np
 
@@ -26,16 +26,16 @@ from artlite.gguf_model import GGUFFile
 from artlite.hf_model import open_weights
 from artlite.model_config import SparkConfig, spark_dspark_of
 
-from ..dspark import MarkovChain
 from ..lanes import alone
 from ..model import QWEN_MARKERS, Model
 from ..npu_model import Checkpoint
 from ..overlay_model import OverlayModel
-from ..sampling import TOP_K_ALL, Mask, Penalties, Probs, Sampling
-from ..sequence import token_ids
+from ..sampling import TOP_K_ALL, Penalties, Sampling
 from ..spec_options import drafter_type
+from ..templating import drop_reasoning
 from ..tokenizer import BpeTokenizer, chat_prompt
 from .dspark import DSparkOverlay, needs
+from .markov import MarkovChain
 from .overlay import SparkOverlay
 from .prefill import SparkPrefill
 
@@ -43,7 +43,7 @@ from .prefill import SparkPrefill
 class NpuSpark(OverlayModel):
     """The model on the NPU. ``capacity``: the positions the full layers' caches hold; ``prefill``: prompts in chunks
     (else as decode steps); ``dspark``: a DSpark drafter's file: a generation's rounds of its
-    drafts (``dspark.DSparkOverlay``, the Markov chain on the host: ``models.dspark``); ``sequences``: the sequences
+    drafts (``dspark.DSparkOverlay``, the Markov chain on the host: ``markov``); ``sequences``: the sequences
     the device holds, each with caches of ``capacity`` positions (``lanes``: the model of each; their generations share
     decode steps).
 
@@ -81,7 +81,7 @@ class NpuSpark(OverlayModel):
         self.DRAFTS = self.overlay.SLOTS - 1
         self.prefill = SparkPrefill(self.overlay, dspark=self.dspark) if prefill else None
         self._open()
-        self._w_out = self.overlay._f32("output_norm.weight")
+        self._w_out = self.overlay.f32("output_norm.weight")
         gguf.release()
         self.position = 0
         self._open_lanes()
@@ -90,7 +90,7 @@ class NpuSpark(OverlayModel):
         if self.dspark is not None:
             self.dspark.load()
             self.chain.resident()
-            self._mask = self._rows([self.dspark.cfg.mask_token])[0]
+            self._mask = self._embed([self.dspark.cfg.mask_token])[0]
 
     def _prepare_steps(self) -> None:
         """(several lanes: the drafter's rounds' transactions too, 0.2 s: a first block's build would count as its
@@ -103,15 +103,9 @@ class NpuSpark(OverlayModel):
                     if S or block:
                         d._round(S, block, True)
 
-    @property
-    def capacity(self) -> int:
-        return self.overlay.max_positions
-
     def describe(self) -> str:
         ov, d = self.overlay, self.dspark
-        kv = f"{ov.sizes['KV'] / 1e6:.0f} MB of KV cache"
-        out = (f"{ov.image.nbytes / 1e9:.2f} GB of weights, "
-               f"{kv if ov.sequences == 1 else f'{ov.sequences} sequences of {kv} each'} ({self.capacity} positions)")
+        out = f"{ov.image.nbytes / 1e9:.2f} GB of weights, {self._kv_phrase()} ({self.capacity} positions)"
         if d is not None:
             out += f", DSpark drafter ({d.image.nbytes / 1e9:.2f} GB, {d.sizes['KV'] / 1e6:.0f} MB of records)"
         return out
@@ -135,21 +129,6 @@ class NpuSpark(OverlayModel):
             self.dspark.reset()
         self._inj, self._rows_at = None, ()
         self.position = 0
-
-    def _rows(self, tokens: list[int]) -> np.ndarray:
-        """The tokens' embeddings (n, hidden) fp32."""
-        return self.gguf.rows("token_embd.weight", tokens)
-
-    def _step_inputs(self, tokens: list[int]) -> tuple:
-        return (self._rows(tokens),)
-
-    def _chunk_inputs(self, tokens: list[int], *, first: bool) -> tuple:
-        return (self._rows(tokens),)
-
-    def _chunk_logits(self, token: int, n: int) -> np.ndarray:
-        """(the LM head alone on the chunk's last output row)"""
-        x = self.prefill.hidden(n - 1)
-        return self._dispatch(lambda: self.overlay.logits_of(x))
 
     @alone
     def steps(self, tokens: list[int], *, logits: bool = True, **step: object) -> np.ndarray | None:
@@ -233,17 +212,6 @@ class NpuSpark(OverlayModel):
     # Drafts
     # ------------------------------------------------------------------
 
-    def generate(self, logits: np.ndarray, max_tokens: int, sampling: Sampling, prompt: Sequence[int] = (),
-                 mask: Mask | None = None, probs: Probs | None = None, *, drafts: int | None = None) -> Iterator[int]:
-        """(the drafter's head table follows the prompt and each token: ``HeadTable.see``)"""
-        see = self._table.see if self._follows else None
-        if see is not None:
-            see(token_ids(prompt))
-        for token in super().generate(logits, max_tokens, sampling, prompt, mask, probs, drafts=drafts):
-            if see is not None:
-                see((token,))
-            yield token
-
     def _mtp(self, token: int, k: int, penalties: Penalties) -> list[int]:
         """A round's drafts after ``token`` (the next position's): the last step's rows injected and the block at the
         position in one dispatch, the Markov chain's drafts (up to k). Several lanes: with the device for the lane
@@ -254,7 +222,7 @@ class NpuSpark(OverlayModel):
             if not free:
                 self._chains = ()
                 return []
-            self._inject(d.block_rows(self._rows([token])[0], self._mask))
+            self._inject(d.block_rows(self._embed([token])[0], self._mask))
             fork = getattr(penalties.mask, "fork", None)  # (a grammar's: the chain's drafts follow it)
             out, conf = self.chain.walk(d.logits(), d.table.ids, d.h(), token, min(k, d.B), set(self.eos_token_ids),
                                         fork() if fork is not None else None)
@@ -304,15 +272,9 @@ class Spark(Model):
         """The chat template's text of a conversation up to the assistant's turn (``preserve``: the earlier replies keep
         their ``reasoning_content``)."""
         if not preserve:
-            messages = [{k: v for k, v in m.items() if k != "reasoning_content"} for m in messages]
+            messages = drop_reasoning(messages)
         return chat_prompt(self.gguf, messages, enable_thinking=think, tools=tools, template=self.chat_template,
                            **(variables or {}))
-
-    def chat(self, messages: list[dict[str, object]], *, think: bool = False,
-             tools: list[dict[str, object]] | None = None, preserve: bool = False,
-             variables: dict[str, object] | None = None) -> list[int]:
-        return self.tokenizer.encode(self.chat_text(messages, think=think, tools=tools, preserve=preserve,
-                                                    variables=variables))
 
     def sampling(self, *, think: bool = False) -> Sampling:
         """The file's sampling (general.sampling.*: temperature 1, top-p 0.95, top-k off)."""

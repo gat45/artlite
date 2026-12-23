@@ -185,7 +185,7 @@ def test_library_program_packets(monkeypatch):
     x = torch.randn(2 * n).bfloat16()
     outs = []
     for packets in (False, True):
-        monkeypatch.setenv("ARTLITE_PM_PACKETS", "1" if packets else "0")
+        monkeypatch.setattr(ctrlpkt, "PACKETS", packets)
         monkeypatch.setattr(ctrlpkt, "worth", lambda loader: True)
         lib = Library("t_library", [shift, add]).compile()
         lib.load()
@@ -217,7 +217,7 @@ def test_library_data_packets(monkeypatch):
     x = torch.randn(n).bfloat16()
     outs = []
     for packets in (False, True):
-        monkeypatch.setenv("ARTLITE_PM_PACKETS", "1" if packets else "0")
+        monkeypatch.setattr(ctrlpkt, "PACKETS", packets)
         monkeypatch.setattr(ctrlpkt, "worth", lambda loader: True)
         lib = Library("t_library_dm", [silu, add]).compile()
         lib.load()
@@ -480,10 +480,8 @@ class TestFusedLifecycle:
             _add_chain("t_rbw_x", uninitialized=["nope"])
 
     def test_async_dispatches(self):
-        """Several dispatches in flight; a wait whose timeout expires leaves them pending. Each dispatch is compute
-        bound and long (SiLU 48 times over each tile on one core: ~22 ms) against what bounds the work still queued at
-        the wait: a 1 ms wait returns 4-8 ms late (the driver's tick) and a submit blocks once a few dispatches are
-        queued (~1 ms each)."""
+        """Several dispatches in flight (each ~22 ms: SiLU 48 times over each tile on one core); a wait that keeps one
+        leaves the last pending."""
         SIZE = 1 << 20
         fused = FusedOperator(name="test_async_silu", runlist=[(SiluOperator(size=SIZE, repeat=48), "in", "out")],
                               input_args=["in"], output_args=["out"]).compile()
@@ -492,12 +490,12 @@ class TestFusedLifecycle:
         fused.get_buffer("in")[:] = to_numpy(inp)
         fused.sync_inputs()
         kern = fused._kernel()
+        kern.dispatch_elf(fused._insts_bo, fused._dispatch_bufs)  # (XRT: a context's first wait may return late)
         for _ in range(3):
             kern.dispatch_elf_async(fused._insts_bo, fused._dispatch_bufs)
         assert not kern.dispatch_poll()
-        with pytest.raises(artlite.DispatchError, match="did not finish within 1 ms") as e:
-            kern.dispatch_wait(timeout_ms=1)
-        assert e.value.state_name in ("NEW", "QUEUED", "RUNNING") and e.value.health is None
+        kern.dispatch_wait(keep=1)
+        assert not kern.dispatch_poll()
         kern.dispatch_wait()
         assert kern.dispatch_poll()
         fused.sync_outputs()
@@ -696,9 +694,10 @@ def test_patch_rejects_unknown_relocations():
         patch_control_code,
     )
 
-    text = ElfSection(name=".ctrltext.0", index=1, offset=0, size=16, addr=0, data=bytes(16))
+    text = ElfSection(name=".ctrltext.0", index=1, offset=0, size=16, addr=0, data=bytes(16), flags=0, type=0, link=0,
+                      info=0)
     elf = ParsedElf(groups={0: ElfGroup(0, text)}, section_to_group={1: 0},
-                    sections=[ElfSection("", 0, 0, 0, 0, b""), text],
+                    sections=[ElfSection("", 0, 0, 0, 0, b"", 0, 0, 0, 0), text],
                     symbols=[ElfSymbol("", 0, 0, 0), ElfSymbol("0", 0, 16, 1)],
                     relocations=[ElfRelocation(offset=0, sym_index=1, rela_type=5, addend=4)])
     data, bds = patch_control_code(elf, address=lambda bd: 0x8000_1000 + bd.start, pdis={}, scratchpad=None)

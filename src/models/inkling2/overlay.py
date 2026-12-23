@@ -26,13 +26,13 @@ each column's slices of the states (``decode.protocol.F_INK``), the first visit'
 positions base .. base + 6, ``HIST``; read at the step's position - 3 - base, ``_set_parts``; written whole: the 3 rows
 read and the step's), cur (or a new block state) into the state array, the partial sums of the FFN's mix.
 
-The FFN (``decode.design``'s "MoE" with an expert's units, ``moe.route.render(units=)``): router (F_STATES |
+The FFN (``decode.design``'s "MoE" with an expert's units, ``decode.route.render(units=)``): router (F_STATES |
 F_COEF | F_NORM: the FFN mix; a column's 16 fp32 logits per slot into the route object, the C objects' other halves past
 it), moe (the operator phase: the route object and the routing's round trip, whose tables after the logits ``_load``
 writes, ``unit_table``; the expert object, its templates per unit kind; the partials into PART; the combine of each
 visit's metadata, then its residual step over the FFN's history window with ``inkc`` and the next visit's ``inkq``:
 cur's slice, the partial sums of the next visit's attention mix). A visit's phases read their regions as runs of
-adjacent ones (``PHASE_REGIONS``, ``_weight_run``).
+adjacent ones (``PHASE_REGIONS``, ``weight_run``).
 
 The loop's passes after the first (``Visit.messages``): per stream (q, k, v, ffn) the controller's down in two halves
 (d<s>a: the stream's mix of states 0 .. n, d<s>b: the message, the mix of the bank the pass reads; each normed without
@@ -54,7 +54,6 @@ state array, the F_LOADR objects, the partial sums of its mixes); the later visi
 before (S3's next pieces: the whole step with the output's mix and the LM head).
 """
 
-import math
 import os
 from types import SimpleNamespace
 from typing import Self
@@ -65,6 +64,7 @@ from ml_dtypes import bfloat16
 from artlite import txn
 from artlite.decode import kv
 from artlite.decode import phases as mp
+from artlite.decode import route as MR
 from artlite.decode.attn import (
     INK_ED0,
     INK_EG,
@@ -75,7 +75,6 @@ from artlite.decode.attn import (
     M_AFULL,
     Attn,
     ink_rel,
-    score_bits,
 )
 from artlite.decode.attn_overlay import AttentionOverlay, CacheKind, CacheUse
 from artlite.decode.design import BLEND_OBJECTS
@@ -128,7 +127,6 @@ from artlite.decode.step import Fill, Part, PartBD, Rec, StepPlan, Tail
 from artlite.decode.vring import PAIR, tails
 from artlite.gguf_model import GGUFFile
 from artlite.model_config import InklingConfig
-from artlite.moe import route as MR
 from artlite.moe.steps import CP_BYTES, MOE_BLOCKS
 from artlite.operators import cdo
 from artlite.operators.design import COLS
@@ -157,7 +155,7 @@ PHASE_REGIONS = {"q": ("q_norm", "q"), "k": ("k_norm", "k"), "v": ("v_norm", "v"
 BLENDED = {"q": 5, "k": 6, "v": 7, "ffn": 5}  # (the state array's slots of a loop visit's blended inputs)
 BANK0 = 8  # (the state array's first bank slot: bank w's states 8 + 2 w, 9 + 2 w)
 SA_SLOTS = BANK0 + 2 * INK_BANKS  # (the state array's slots)
-UNIT_KINDS = (512, 128)  # (the expert units' shapes, their templates' kinds: ``moe.route.UNIT_KINDS``)
+UNIT_KINDS = (512, 128)  # (the expert units' shapes, their templates' kinds: ``decode.route.UNIT_KINDS``)
 
 
 def cur_states(cfg: InklingConfig) -> list[int]:
@@ -228,6 +226,9 @@ class InklingOverlay(AttentionOverlay):
     SEQ = ("KV",)  # (a sequence's caches, raw rings, history windows and open records)
     OPS = ("att", "moe")
     LOADS = INK_STATES + 2 * INK_BANKS  # (F_LOADR objects per slot at most: the states, the banks)
+    # (of the transaction being built: what its GEMV phases since the last sync write, ``_sync``'s names; None: unknown,
+    # the next phase syncs)
+    _written: set[str] | None = None
 
     def __init__(self, gguf: GGUFFile, *, visits: list[int] | None = None, vocab: int | None = None,
                  max_positions: int = 4096, kv_k: str = "hilo", wrap: int | None = None, sequences: int = 1,
@@ -351,7 +352,7 @@ class InklingOverlay(AttentionOverlay):
     def _plan(self) -> None:
         """Byte offsets in ACT and KV."""
         self._layout = dict.fromkeys(("ACT", "KV"), 0)
-        take = self._take
+        take = self.take
         self.toks = tuple(take("ACT", len(KINDS) * SLOTS * XB) for _ in range(2))  # (a set per buffer: AHEAD)
         self.loadr = take("ACT", COLS * self.LOADS * SLOTS * XB)  # ([column][state b][slot s] F_LOADR objects)
         # the state array ([state][k block][slot sp][8] fp32, after the XB - XPAY bytes its objects' fill reads before
@@ -376,8 +377,8 @@ class InklingOverlay(AttentionOverlay):
         self.inp = {(v, "o"): [InputRegion(take("ACT", region_bytes(3 * 1024)), 0, 3 * 1024)] for v in self.layers}
         self.rel = {L: take("ACT", E_ROWS * 2 * 1280) for L in self.image.layers}  # (E_rev per layer, ``ink_rel``)
         self._plan_caches(self.layers, pad=KV_PAD // self.pg * self.G * self.T)  # (the prefill's slices past the last cache)
-        self.raw = {v: self._take("KV", self.kv_heads * RING) for v in self.layers}
-        self.hist = {(v, i): self._take("KV", COLS * self.HIST) for v in self.layers for i in range(2)}  # (i: 0 attention's)
+        self.raw = {v: self.take("KV", self.kv_heads * RING) for v in self.layers}
+        self.hist = {(v, i): self.take("KV", COLS * self.HIST) for v in self.layers for i in range(2)}  # (i: 0 attn's)
         # per visit the router's metadata object, its route object (and the router drain's other halves: ``_gemv``), per
         # column its routing's objects and expert object; the combine's objects (PART)
         self.meta |= {(v, "router"): take("ACT", XB) for v in self.layers}
@@ -413,12 +414,12 @@ class InklingOverlay(AttentionOverlay):
     # ------------------------------------------------------------------
 
     def _load(self) -> None:
-        # (the control route's registers free: ``moe.route.check_route``)
-        MR.check_route(cdo.values(os.path.dirname(self.op._program.insts_path)), range(COLS))
+        # (the control route's registers free: ``decode.route.check_route``)
+        MR.check_route(cdo.values(os.path.dirname(self.op.program.insts_path)), range(COLS))
         super()._load()
         act, g, cfg = self.dev.view("ACT"), self.gguf, self.cfg
         act[self.loadr:self.loadr + COLS * self.LOADS * SLOTS * XB] = 0
-        for v in self.layers:  # (the routing's tables after the logits: ``moe.route.render(units=)``)
+        for v in self.layers:  # (the routing's tables after the logits: ``decode.route.render(units=)``)
             b, E = f"blk.{self.layer(v)}.", cfg.n_experts
             bias = self._expert_vec(b + "exp_probs_b.bias").astype(np.float32)
             dsc = self._expert_vec(b + "ffn_down_exps.scale") * cfg.expert_weights_scale
@@ -498,9 +499,6 @@ class InklingOverlay(AttentionOverlay):
             gu, dn = img.region(L, f"exp_gu{u}"), img.region(L, f"exp_dn{u}")
             out.append((off[u], n // 128, gu.n_t + dn.n_t, UNIT_KINDS.index(n)))
         return np.array(out, np.int32)
-
-    def _attention_scale(self, L: int) -> tuple[int, int]:
-        return score_bits(1 / math.sqrt(self.hd))
 
     def _load_attention(self, L: int) -> None:
         """(and Inkling's: the F_ATT objects' words of the layer's kind and extent, the clip scales after their payload,
@@ -600,7 +598,7 @@ class InklingOverlay(AttentionOverlay):
         out += [(self.comb[v] + c * XB, m.view(np.uint8)) for c in range(COLS)]
         return out
 
-    def _weight_run(self, seq: Sequence, phases: list[tuple[int, str]], *, lead: tuple[tuple[int, str], ...] = (),
+    def weight_run(self, seq: Sequence, phases: list[tuple[int, str]], *, lead: tuple[tuple[int, str], ...] = (),
                     blocks: slice = slice(None), **kw: object) -> None:
         """(a visit's phases read its physical layer's regions, ``PHASE_REGIONS``, after ``lead``'s: (layer, region) the
         combine reads first, its taps and the next mix's queries; each stretch of adjacent regions one run of the
@@ -684,7 +682,7 @@ class InklingOverlay(AttentionOverlay):
         dev, S, sp = self.dev, st.S, packed_slots(st.S)
         n1 = self.nst[v] + int(self.vis[v].block)
         self._sync(seq, {"o"}, {f"sa{n1}", f"ps{(v, 'f')}", "hist"})
-        self._inputs(seq, self.inp[(v, "o")][0], S)
+        self.input_fills(seq, self.inp[(v, "o")][0], S)
         self._windows(seq, st, v, 0)
         row = 4 * self.h8
         for c in range(COLS):
@@ -712,22 +710,22 @@ class InklingOverlay(AttentionOverlay):
             self._moe(seq, st, L, weights)
         else:
             super()._operator(seq, st, L, name, weights)
-        seq.ink_dirty = None  # (its outputs: the next phase syncs)
+        self._written = None  # (its outputs: the next phase syncs)
 
-    @staticmethod
-    def _sync(seq: Sequence, reads: set[str], writes: set[str]) -> None:
+    def _sync(self, seq: Sequence, reads: set[str], writes: set[str]) -> None:
         """Before a GEMV phase's transfers: a sync only when it reads what a phase since the last one writes (``reads``,
         ``writes``: the state array's slots "sa<i>", partial sums objects "ps<key>", g objects "g<stream>", ...; after an
         operator phase, which syncs itself, all of them). Its fills queue behind the phase before, whose outputs drain
         first on C: the cores take the phases in order."""
-        dirty = getattr(seq, "ink_dirty", None)
-        if dirty is None or dirty & reads:
+        written = self._written
+        if written is None or written & reads:
             seq.sync()
-            dirty = set()
-        seq.ink_dirty = dirty | writes
+            written = set()
+        self._written = written | writes
 
     def _begin(self, seq: Sequence) -> None:
         """(an FFN's MoE: the control packets' route, the routing's shim locks)"""
+        self._written = None
         for c in range(COLS):
             MR.control_route(seq.txn, c)
             for lk in (MR.LOCK_CP, MR.LOCK_DONE):
@@ -747,7 +745,7 @@ class InklingOverlay(AttentionOverlay):
             seq.fill("X", c, dev.address("ACT", self.xch[v]), XB)
             seq.drain("C", c, dev.address("ACT", cp), CP_BYTES, release=(MR.LOCK_CP, 1))
             seq.fill("X", c, dev.address("ACT", cp), 4 * MR.PACKET_WORDS, packet=False, acquire=(MR.LOCK_CP, 1))
-            seq.device_task("A", c)
+            seq.device_task(c)
         seq.sync()
         for c in range(COLS):
             seq.fill("X", c, dev.address("ACT", self.cp[v] + c * (CP_BYTES + XB) + CP_BYTES - 4 * META), XB)
@@ -756,14 +754,14 @@ class InklingOverlay(AttentionOverlay):
             seq.txn.maskpoll32(lock, 1, 0x3F)
             seq.txn.write32(lock, 0)
         la, _ = self.queries_after(v)
-        self._weight_run(seq, weights, lead=((L, "inkc"), (la, "inkq")))
+        self.weight_run(seq, weights, lead=((L, "inkc"), (la, "inkq")))
         pc = self.part_col
         for c in range(COLS):  # (acc's objects per destination column, slot, third, 3 of 32 rows -> PART)
             seq.drain("C", c, dev.address("ACT", self.part + XB + 384 * c), S * 3 * 384,
                       (96, 3, XPAY // 4, 3 * XPAY // 4), COLS, (pc // 4, COLS))
         seq.sync()
         for c in range(COLS):  # (the partials are in DDR: the experts' tasks are complete)
-            seq.device_done("A", c)
+            seq.device_done(c)
             seq.fill("X", c, dev.address("ACT", self.comb[v] + c * XB), XB)  # (the visit's metadata, the partials)
             seq.fill("X", c, dev.address("ACT", self.part + c * pc + XPAY), 3 * S * XB, DIMS_OBJ)
         self._windows(seq, st, v, 1, drains=False)
@@ -872,7 +870,7 @@ class InklingOverlay(AttentionOverlay):
                 at = dev.address("ACT", o.off + o.x0 + 2 * sp * nq * c + 16 * a)
                 seq.drain("D", c, at, 2 * n * nq, None if n == sp else (4 * n, nq // 8, 4 * sp, 4 * sp * nq // 8))
             if u == len(subs) - 1 and weights:
-                self._weight_run(seq, weights)
+                self.weight_run(seq, weights)
 
     def _set_parts(self, st: StepPlan, parts: tuple[Part, ...], ahead: bool = False) -> bool:
         """(and the E objects: per visit and sub-step those of its range's last INK_EG groups, ``decode.attn``'s
@@ -934,7 +932,7 @@ class InklingOverlay(AttentionOverlay):
                 a = q.position - 3 - self._hbase[q.seq]
                 assert 0 <= a <= HIST_ROWS - 4, (q, self._hbase[q.seq])
                 row[j] = self.dev.address(self.seq_name("KV", q.seq), own=True) + a * 4 * self.h8
-            self._bd_words(st.tr.words, f.h_at, row[f.h_part] + f.h_off, np.full(f.h_at.size, XB, np.int64))
+            self.bd_words(st.tr.words, f.h_at, row[f.h_part] + f.h_off, np.full(f.h_at.size, XB, np.int64))
         if f.e_at.size:
             j0, ne = np.zeros((2, len(self.kinds), SLOTS), np.int64)
             for k in range(len(self.kinds)):
@@ -943,7 +941,7 @@ class InklingOverlay(AttentionOverlay):
                     # (the first group with an E object; its window's first entry of E_rev: even, word-aligned)
                     j0[k, u] = (INK_ED0 - (pos[a] + n - 1 - self.pg * (g0 + ng - e))) & ~1
                     ne[k, u] = e
-            self._bd_words(st.tr.words, f.e_at, f.e_rel + 2 * j0[f.e_kind, f.e_sub], XB * ne[f.e_kind, f.e_sub])
+            self.bd_words(st.tr.words, f.e_at, f.e_rel + 2 * j0[f.e_kind, f.e_sub], XB * ne[f.e_kind, f.e_sub])
 
     def _token_words(self, st: StepPlan, parts: tuple[Part, ...]) -> None:
         """(the A objects the main cores skip after a sub-step's last raw K / V object: its raw ring and its range's groups

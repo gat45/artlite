@@ -50,7 +50,7 @@ Cycles per core and half tile, measured in NPU event windows (`tests.decode.mmv.
 | idea | result |
 |---|---|
 | Inline (`always_inline`) a format's helpers into its tile kernel (each helper has that single caller) | Q8_0 -10%, Q4_K -1%, Q5_K +1%, Q6_K +4%, NVFP4 +5% (`iq4_w` stays a call). The calls that remain keep the caller's values in callee-saved registers, and the inlined loops lose II (NVFP4's `nv_x`: 14 -> 20) or spill (Q5_K: 21 registers) |
-| ... and inline the shared helpers too (`_sc`, `_sc1`, `iq4_w`, so the tile kernel calls nothing) | Q8_0 -14%, Q4_K -5%, Q6_K -2%, NVFP4 -2.4% at 4 slots but +5% at 8 (`nv_sc` merges into `nv_x`'s exit block: 226 cycles), Q5_K 0% and "ran out of registers" with `_trq` also inlined. The formats that gain most are DMA-bound in decode, and copying a shared helper into each format costs program memory on full cores |
+| ... and inline the shared helpers too (`_sc`, `_sc1`, `iq4_w`, so the tile kernel calls nothing) | Q8_0 -14%, Q4_K -5%, Q6_K -2%, NVFP4 -2.4% at 4 slots but +5% at 8 (`nv_sc` merges into `nv_x`'s exit block: 226 cycles), Q5_K 0% and "ran out of registers" with one more helper inlined. The formats that gain most are DMA-bound in decode, and copying a shared helper into each format costs program memory on full cores |
 
 ## Program memory (decode overlay main core)
 
@@ -59,7 +59,7 @@ Cycles per core and half tile, measured in NPU event windows (`tests.decode.mmv.
 | Roll or pipeline the Q3_K header group loop (any loop hint) | saves 160-240 B, but raises cycles per super-block from 95 to 176-318 (the tile is already at its DMA time) |
 | The header's halves as a rolled loop around one group body | clang crashes with most hints; with the outer loop unrolled: 191 cycles, +656 B |
 | Move SiLU's Newton steps or `mulff` out of line (noinline helper, rolled loop) | -96..+368 B at 1.0-1.4x the cycles; a single 64-lane pass won instead (352 cycles, +384 B) |
-| `minsize` on the per-tile wrappers (`mv_qkv` / `mv_acc` / `mv_gu`, `qkv_in`, `resid`, ...) | 0 B saved, and `mv_qkv` grows by 96 B |
+| `minsize` on a decode main core's per-tile wrappers and `resid` | 0 B saved, and one wrapper grows by 96 B |
 | The tile dispatch as one noinline function per format, tail-called | +0..+16 B |
 | Cold helpers moved out of line, taking 64-lane vectors or accumulators by value (`mulff<64>`, a panel push) | +1.5 KB on the GDN core: the call sites cost more than the inlined bodies |
 | Roll a 4-token solve's identity and substitution | +320 B vs. unrolled (from `x[t]`'s scalar stores and the loop itself) |
@@ -132,7 +132,7 @@ The loop orders of a GEMM unit (y in L1, other nests, an L1 dequant staging) are
 | Unroll gather loops to 8 panels per iteration (any target II) | not pipelined, spills |
 | IQ3_XXS / IQ4 decode panel loops at target IIs | II 39 / 21 unchanged (their QEY_RS bounds are 30 / 18) |
 | IQ1 decode: store the panels' vsel8 / vaddsub8 masks in the gather loop and load them as scalars (no `vextract.64`) | each mask needs a `mov` into the mask registers: II 13 vs. 9 per two panels |
-| Do the 8-slot GEMV's scaling inside the MMUL loop (two row groups' sums in accumulators, c = bf16(C) in registers: `_iq1_xs`) | II 16 per n, bound by the qwa port (the conversions can no longer use the store slot's `vst.conv`): 376-406 cycles per half super-block vs. 98 + 220 in two loops |
+| Do the 8-slot GEMV's scaling inside the MMUL loop (two row groups' sums in accumulators, c = bf16(C) in registers) | II 16 per n, bound by the qwa port (the conversions can no longer use the store slot's `vst.conv`): 376-406 cycles per half super-block vs. 98 + 220 in two loops |
 
 ## Data movement
 
@@ -151,7 +151,7 @@ The loop orders of a GEMM unit (y in L1, other nests, an L1 dequant staging) are
 | A chain of 4 on one stream (the one-pass form on MiniCPM-V), or on two streams at every S | vs. one stream per KV head: S 1 at 32K 15.6 -> 20.3 ms (1B); two streams at S 1, 2 on the 35B-A3B: +1.7 ms at 32K. Sub-steps with more rows than a chain holds run in two rounds of its quarters, one KV head each, on 4 shared streams (qwen35 `attn.py`) |
 | An MTP drafter's attention over a window of its cache (the last 2K / 8K positions at 32K) | a draft takes 10.8 / 11.3 ms instead of 13.9 ms, but accepted drafts drop from 196 / 120 / 66 to 167 / 76 / 30 and 169 / 80 / 32 at depths 1-3: the block uses the far context |
 | Split a DMA-bound attention block's query rows over a 4th core row (Llama 3B prefill: 96 rows as 4 x 24) | not built: 12.09 vs. 12.16 ms with the compute compiled out; 64-query blocks (half the KV reads) gave -25% |
-| Two shim channels per KV head joined in one memtile (Gemma prefill attention) | 7 memtile inputs do not build (aie2p-coding section 8); two streams through two memtiles work, each fed from two shims once Q rides the KV stream (qwen35: `data-movement.md`) |
+| Two shim channels per KV head joined in one memtile (Gemma prefill attention) | 7 memtile inputs do not build (aie2p-coding `reference/dma.md`); two streams through two memtiles work, each fed from two shims once Q rides the KV stream (qwen35: `data-movement.md`) |
 | A second o copy for the qwen35 27B's attention (three row panels per core) | no L1 left (61 of 64 KB used): its P V stays in place, with ~2.8 ms of memory stall per layer at 16K |
 
 ## Numerics
@@ -187,7 +187,7 @@ The loop orders of a GEMM unit (y in L1, other nests, an L1 dequant staging) are
 | Convert codes to bf16 with `vunpack` u8 -> u16 + `vbor 0x4300` (avoiding the shuffle port) | `crunpacksize` switches between the 4 -> 8 bit loads and the 8 -> 16 bit `vunpack`: mv 37-58, II 40-59 vs. 40 for the zips |
 | Convert codes to bf16 on the integer MAC (acc32 = 0x4300 + q, SRS to int16) | 2 `vsrs` per panel alongside the panel pushes: store slot 32-40, not pipelined (RecMII 58-96) |
 | Loop pragmas on the GemmQ MAC loop (post, ii32, rewrite / realloc hints) | 555-573 cycles per k-tile; none gets below the baseline's II 33 |
-| fp32-C MAC loop (the vision overlay: II 41 per 32 MMULs with the C-load annotation from `bank-conflicts.md`, vs. 33 with bf16 C, because of four 2048-bit C hand-overs per iteration) with `AIE_TRY_INITIATION_INTERVAL(34-40)`, `AIE_PREPARE_FOR_POSTPIPELINING` (II 55-57), or rewrite / realloc / WAW hints | II 41-57: the hand-over is the bound (C loads use slot A only: 34 ops on slot A vs. 19 on slot B) |
+| fp32-C MAC loop (II 36-37 per 32 MMULs vs. 33 with bf16 C: C loads use slot A only, so both panel streams' 36 pops and fills share slot B) with `AIE_TRY_INITIATION_INTERVAL(34-40)`, `AIE_PREPARE_FOR_POSTPIPELINING`, or rewrite / realloc / WAW hints | II 41-57 |
 | Two k-tiles per fp32-C MAC call (for an m-64 A object, with the B locks inside; the loop still pipelines) | busy time -3% per 16x16 GEMM, but +400 B on both core roles |
 | The same loop as 16 x 8 blocks (two accumulators: II 19 per 16 MMULs, B packed as [8-column block][k-step]) | on the NPU 59 -> 67 us per 1280 x 1280 GEMM: NS 3 places a block's C stores next to the loads two blocks later (breaking the region alternation), and A is popped twice as often next to the DMA's writes (memory stall 13.5K -> 33K cycles per op) |
 | `_hdr_q4k` keeping every crumb / d word of a tile live at once | 3.3 KB of stack (54 spills), over the worker's 2 KB; processing per (plane, tile, super-block pair) with the d words reloaded instead: 920 cycles, 1 KB |

@@ -2,9 +2,17 @@
 
 Recursive's Flint (GGUF `flint`): 40B parameters in 49 layers, a mixture of 256 experts of which 6 run per token (~2.5B
 active) beside a shared expert, sliding-window attention layers of 513 keys and full ones without positional encoding,
-learned attention sinks. The architecture, the tokenizer and the chat template come from the file's metadata. Running
-it: [artlite-cli](../cli.md), [artlite-server](../server.md); default sampling: the file's (temperature 1, top-p 0.95,
-top-k 20).
+learned attention sinks. Running it: [artlite-cli](../cli.md), [artlite-server](../server.md); default sampling: the
+file's (temperature 1, top-p 0.95, top-k 20).
+
+## Speed
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/charts/flint-dark.svg">
+  <img alt="Flint: decode and prefill speed in tokens/s after a 1k- and a 32k-token prompt, a bar per file and drafter" src="../images/charts/flint.svg">
+</picture>
+
+How it is measured: [Benchmark methodology](../methodology.md).
 
 ## Model files
 
@@ -92,4 +100,4 @@ An MoE model's routing turns tiny rounding differences into another expert set f
 and decode graphs choose another top 6 in 21-24% of the tokens' layers), so its KL against any other implementation stays
 near llama.cpp's own.
 
-Design: the module docstrings of `src/models/flint/`, `src/artlite/decode/attn.py` and `src/artlite/moe/`.
+Design: the module docstrings of `src/models/flint/`, `src/artlite/decode/{attn,route}.py` and `src/artlite/moe/`.

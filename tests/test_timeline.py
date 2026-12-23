@@ -12,12 +12,14 @@ import numpy as np
 import pytest
 
 from artlite import coredump, npu_regs, overlay, timeline, txn
+from artlite.decode import route as MR
 from artlite.dit.seq import IDLE, ROOM, DitSeq
-from artlite.moe import route as MR
 from artlite.operators.design import COLS, ROWS
 from artlite.vision import design as VD
 from artlite.vision import seq as vseq
 from artlite.vision import shell as vshell
+
+from .decode import route_ref
 
 
 class _Op:
@@ -25,6 +27,9 @@ class _Op:
 
     ENDPOINTS: ClassVar[dict[str, tuple[int, int]]] = {"A": (txn.MM2S, 0), "X": (txn.MM2S, 1), "C": (txn.S2MM, 0)}
     BD_BASE: ClassVar[dict[str, int]] = {"A": 0, "X": 4, "C": 8}
+    BD_COUNT: ClassVar[dict[str, int]] = {}
+    PACKET: ClassVar[dict[str, int]] = {}
+    program = None  # (no design to name a report's addresses by)
 
 
 def _phase(seq: overlay.Sequence, phase: tuple[int, str], n: int) -> None:
@@ -101,7 +106,7 @@ def test_segments() -> None:
     with tl:
         words = _step(_Op(), 1)
         again = _step(_Op(), 1)  # (the same kind again)
-    assert overlay.Sequence.sync is not None and "_tl" not in vars(overlay.Sequence)
+    assert not tl._saved  # (uninstalled)
     (shape,) = tl.shapes.values()
     assert shape.label == "_step(S=1)"
     assert shape.names == ("start", *(("_mixer(a)#0", "_mixer(a)#1", "_phase(gate)#0", "_phase(down)#0") * 2))
@@ -149,7 +154,7 @@ def test_polls() -> None:
     tl = _timeline()
     with tl:
         s = DitSeq()
-        rec = s._tl = timeline.Recorder(tl, s.t, design=lambda: None, label="x")
+        rec = timeline.Recorder(tl, s.t, design=lambda: None, label="x")
         key = (0, 0, txn.S2MM, 0)
         rec.op_start("a", "")
         for _ in range(6):
@@ -195,7 +200,7 @@ def test_vision_waits() -> None:
         for i in range(6):
             (_odd if i % 2 else _even)(s, i)
         s.finish()
-    rec = s._tl
+    rec = tl._recorders[s.t]
     ops = [g.name for g in rec.segs if not g.extra]
     assert ops == ["start", *(["_even:op", "_odd:op"] * 3), "test_vision_waits:finish"]
     waits = [(rec.segs[i - 1].name, g.name) for i, g in enumerate(rec.segs) if g.extra and g.issued == g.op + 1]
@@ -203,26 +208,24 @@ def test_vision_waits() -> None:
     assert all(a != b for a, b in waits)
 
 
-def test_cut_transaction() -> None:
-    """A transaction cut into parts (``txn.Txn.cut``: an MoE step's, at each layer's routing): the timeline reads every
-    part's operations and pushes, each part's header skipped."""
+def test_controls() -> None:
+    """The fills that may carry control packets: those the transaction pushes, and the BDs it only writes, for the array
+    to push (an expert pool's packets, ``moe.mailbox``), each in the segment of its write; no fill with a packet header,
+    none longer than ``CONTROL_BYTES``."""
     t = txn.Txn()
     t.shim_bd(2, 3, address=0x8000_0000, nbytes=256)
-    t.shim_push(2, txn.MM2S, 0, 3)
+    t.shim_push(2, txn.MM2S, 1, 3)
     t.write32(0x100, 7)
-    t.cut()
-    t.shim_bd(2, 4, address=0x8000_1000, nbytes=64)
-    t.shim_push(2, txn.MM2S, 0, 4)
-    t.cut()
-    t.write32(0x108, 9)
+    t.shim_bd(2, 5, address=0x8000_1000, nbytes=96, next_bd=6)
+    t.shim_bd(2, 6, address=0x8000_2000, nbytes=64)
+    t.shim_bd(2, 7, address=0x8000_3000, nbytes=64, packet=3)
+    t.shim_bd(2, 4, address=0x8000_4000, nbytes=timeline.CONTROL_BYTES + 4)
     words = t.words()
-    assert len(txn.parts(words)) == 3
-    pushes = list(timeline._pushes(words))
-    assert [p.op for p in pushes] == [1, 4] and [int(words[p.bds[0][0]]) for p in pushes] == [64, 16]
     layout = timeline.Layout(np.array([0, 3], np.int64), frozenset())
     layout.analyze(words, ("start", "body"))
-    assert layout.ops == {"start": {"bd": 1, "write": 2}, "body": {"bd": 1, "write": 2}}
-    assert layout.host_bytes(words) == {"start": [256, 0], "body": [64, 0]}
+    assert [(name, col, 4 * int(words[bd[0]]), int(words[bd[1]])) for name, col, bd in layout.controls] == [
+        ("start", 2, 256, 0x8000_0000), ("body", 2, 96, 0x8000_1000), ("body", 2, 64, 0x8000_2000)]
+    assert layout.host_bytes(words) == {"start": [256, 0]}  # (the pushes' alone)
 
 
 def test_layouts() -> None:
@@ -287,11 +290,11 @@ def test_pushes() -> None:
 
 @pytest.mark.parametrize("slots", [4, 8])
 def test_control_pushes(slots: int) -> None:
-    """The MoE routing's control packets (``route.packet_words``): the chains they push, each item's halves at the
+    """The MoE routing's control packets (``route_ref.packet_words``): the chains they push, each item's halves at the
     stride; a run that is not control packets: None."""
     stride = 0x1_0000
     items = [(7, 0, 1), (200, 1, 1), (3, 0, 0), (9, 0, 1), (11, 0, 1), (12, 0, 1), (40, 1, 1)][:7 if slots == 8 else 4]
-    w = MR.packet_words(items, base=0x8001_0000_0000, stride=stride, slots=slots)
+    w = route_ref.packet_words(items, base=0x8001_0000_0000, stride=stride, slots=slots)
     chains = [items[:MR.MAX_ITEMS], items[MR.MAX_ITEMS:]] if slots == 8 else [items]
     got = timeline.control_pushes(w[:MR.PACKET_WORDS])
     assert got == [(txn.MM2S, 0, sum((h1 - h0 + 1) * stride for _, h0, h1 in chains[0]))]
@@ -314,10 +317,10 @@ def test_resolve_pages(monkeypatch: pytest.MonkeyPatch) -> None:
     pages = {"Q4_K": page([(0x800, 0x900, "pg_q4k"), (0x900, 0xA00, "mm_q4k")], 0xA00),
              "Q6_K": page([(0x800, 0x880, "pg_q6k"), (0x880, 0xC00, "mm_q6k_tail")], 0xC00),
              "Q8_0": page([(0x800, 0x810, "pg_q8")], 0x810)}
-    monkeypatch.setattr(coredump, "_devices", lambda prj: {(4, 4): ("main",)})
-    monkeypatch.setattr(coredump, "_core_elf", lambda prj, dev, c, r: "main.elf")
-    monkeypatch.setattr(coredump, "_image", lambda path: coredump.Image(path, resident, bytes(0x800)))
-    monkeypatch.setattr(coredump, "_page_image", lambda design, pg, name: pages[name])
+    monkeypatch.setattr(coredump, "core_devices", lambda prj: {(4, 4): ("main",)})
+    monkeypatch.setattr(coredump, "core_elf", lambda prj, dev, c, r: "main.elf")
+    monkeypatch.setattr(coredump, "read_image", lambda path: coredump.Image(path, resident, bytes(0x800), 0))
+    monkeypatch.setattr(coredump, "page_image", lambda design, pg, name: pages[name])
     design = coredump.Design("/nonexistent", pages=(coredump.Pages(0x800, 0, ((4, 4),), tuple(pages)),))
     assert timeline.resolve(design, 4, 4, "mm_q6k") == (0x400, 0x800, "mm_q6k")
     with pytest.raises(ValueError, match="pages Q6_K of core"):

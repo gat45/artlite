@@ -1,5 +1,5 @@
 """artlite-cli: generate text from a prompt with a GGUF model on the NPU, its architecture read from the file
-(``models.open_model``), or images with a diffusers pipeline (``models.pipeline_class``: MOSS-Image, Stable Diffusion
+(``models.open_model``), or images with a diffusers pipeline (``models.open_pipeline``: MOSS-Image, Stable Diffusion
 1.5). The options follow llama.cpp's ``llama-cli`` where it has an equivalent, the image options stable-diffusion.cpp's
 ``sd-cli`` where it has the same option, else the pipeline's own names (MOSS-Image's official ones).
 
@@ -15,15 +15,14 @@ message for ``--language``, MOSS-Transcribe-Diarize's instruction and a transcri
 until an end-of-sequence token, ``-n`` tokens or a full KV cache. The text streams to stdout, the load and speed
 report to stderr. Images: the image options default to the pipeline's (``txt2img``'s), an option the pipeline lacks
 is an error, and a request it refuses fails before the load (``check_request``); the PNGs go to ``-o`` (several:
-``<stem>_1.png``, ``<stem>_2.png``, ... as sd-cli names them), the load times, the prompt's tokens, each phase's time
-and the seed to stderr. Speech (``--tts``:
-LFM3-Audio's or LFM3-Omni's model with its mmproj, as llama.cpp's ``llama-tts``): the WAV goes to ``-o`` (default
-output.wav), the frames, the speech's length and the times to stderr.
+``<stem>_1.png``, ``<stem>_2.png``, ... as sd-cli names them), each with its generation parameters as text
+(``infotext``), and the load times, the prompt's tokens, each phase's time and the seed go to stderr. Speech
+(``--tts``: LFM3-Audio's or LFM3-Omni's model with its mmproj, as llama.cpp's ``llama-tts``): the WAV goes to ``-o``
+(default output.wav), the frames, the speech's length and the times to stderr.
 """
 
 import argparse
 import dataclasses
-import inspect
 import json
 import os
 import re
@@ -37,10 +36,12 @@ import numpy as np
 from artlite import HeapFullError
 from artlite.model_config import MODELS_DIR, model_path
 
-from . import is_diffusers, open_model, pipeline_class, structured
+from . import check_options, is_diffusers, open_model, open_pipeline, structured
 from .audio import N_FFT, SR, load_audio
 from .detokenizer import StreamDecoder
 from .hostenv import memory_note, performance_mode, stale_install
+from .image_options import add_load_options
+from .infotext import infotext
 from .model import MEDIA_MARKER, Model, media_parts
 from .moss_image.sizes import fit_size
 from .npu_model import NpuModel, auto_capacity
@@ -48,8 +49,8 @@ from .png import write_png
 from .sampling import seed
 from .sd15.sampling import SAMPLERS
 from .sequence import token_ids
-from .spec_options import add_spec_options, spec_options
-from .templating import TEMPLATE_RESERVED, template_option
+from .spec_options import add_spec_options, model_options
+from .templating import template_option, template_variables
 
 SEED = 1608560892  # (text's default seed)
 # (an image option's name in the pipelines' ``txt2img`` -> its option here)
@@ -57,7 +58,7 @@ IMAGE_OPTIONS = {"negative_prompt": "--negative-prompt", "steps": "--steps", "cf
                  "sampler": "--sampler", "shift": "--shift", "seed": "--seed", "width": "-W / --size",
                  "height": "-H / --size", "images": "-b", "uncond_skip_layers": "--uncond-skip-layers",
                  "slg_layers": "--slg-layers", "slg_scale": "--slg-scale", "slg_start": "--slg-start",
-                 "slg_stop": "--slg-stop"}
+                 "slg_stop": "--slg-stop", "cfg_reuse": "--cfg-reuse"}
 
 
 def image_size(text: str) -> tuple[int, int]:
@@ -190,8 +191,10 @@ def arg_parser() -> argparse.ArgumentParser:
                      "their blocks, as a fraction of the steps (MOSS-Image; default 0)")
     img.add_argument("--slg-stop", type=float, metavar="X",
                      help="the end of that window (MOSS-Image; default 1)")
-    img.add_argument("--text-encoder", type=model_path, metavar="FILE",
-                     help="a Qwen3.5-9B GGUF file as the text encoder (MOSS-Image; default: text_encoder/)")
+    img.add_argument("--cfg-reuse", type=int, metavar="N", help="run the negative branch in every N-th step only, its "
+                     "guidance reused between (MOSS-Image; 2: a quarter less time, details can differ; default 1: "
+                     "every step, the official pipeline's)")
+    add_load_options(img)
     img.add_argument("-o", "--output", help="the PNG file to write (default: output.png; several images: "
                      "<stem>_1.png, <stem>_2.png, ...); --tts: the WAV file (default: output.wav)")
     return p
@@ -230,7 +233,8 @@ def image_options(args: argparse.Namespace) -> dict[str, object]:
     given = {"negative_prompt": args.negative_prompt, "steps": args.steps, "cfg_scale": args.cfg_scale,
              "sampler": args.sampler, "shift": args.shift, "seed": args.seed, "width": width, "height": height,
              "images": args.batch_count, "uncond_skip_layers": args.uncond_skip_layers, "slg_layers": args.slg_layers,
-             "slg_scale": args.slg_scale, "slg_start": args.slg_start, "slg_stop": args.slg_stop}
+             "slg_scale": args.slg_scale, "slg_start": args.slg_start, "slg_stop": args.slg_stop,
+             "cfg_reuse": args.cfg_reuse}
     return {k: v for k, v in given.items() if v is not None}
 
 
@@ -243,29 +247,22 @@ def output_paths(output: str, n: int) -> list[str]:
 
 
 def generate_image(args: argparse.Namespace) -> None:
-    """Text to images with a diffusers pipeline: the request checked before the load, the PNGs to ``-o``, the load
-    times, the prompt's tokens, each phase's time and the seed to stderr."""
+    """Text to images with a diffusers pipeline: the request checked before the load, the PNGs to ``-o`` (with their
+    parameters as text: ``infotext``), the load times, the prompt's tokens, each phase's time and the seed to
+    stderr."""
     name = os.path.basename(os.path.normpath(args.model))
     try:
         options = image_options(args)
         text = prompt_text(args)
-        cls = pipeline_class(args.model)
-        takes = inspect.signature(cls.txt2img).parameters
-        if unknown := [IMAGE_OPTIONS[k] for k in options if k not in takes]:
-            raise ValueError(f"{cls.name} has no option {', '.join(unknown)}")
-        load = {"text_encoder": args.text_encoder} if args.text_encoder else {}
-        if load and "text_encoder" not in inspect.signature(cls).parameters:
-            raise ValueError(f"{cls.name} has no option --text-encoder")
-        pipe = cls(args.model, **load)
-        checks = inspect.signature(pipe.check_request).parameters
-        pipe.check_request(**{k: v for k, v in options.items() if k in checks})
+        pipe = open_pipeline(args.model, text_encoder=args.text_encoder, lora=args.lora)
+        check_options(pipe, options, names=IMAGE_OPTIONS)
         t0 = time.perf_counter()
         backend = pipe.load()
     except (OSError, ValueError, NotImplementedError, HeapFullError) as e:
         fail(e)
     except KeyboardInterrupt:
         fail("interrupted")
-    parts = getattr(backend, "load_times", {})
+    parts = backend.load_times
     sys.stderr.write(f"{name} ({pipe.name}): loaded in {time.perf_counter() - t0:.1f} s"
                      + (f" ({', '.join(f'{k} {v:.1f} s' for k, v in parts.items())})" if parts else "")
                      + f"{memory_note()}\n")
@@ -284,8 +281,10 @@ def generate_image(args: argparse.Namespace) -> None:
         fail("interrupted")
     paths = output_paths(args.output or "output.png", len(out.images))
     try:
-        for path, image in zip(paths, out.images, strict=True):
-            write_png(path, image)
+        for k, (path, image) in enumerate(zip(paths, out.images, strict=True)):
+            parameters = infotext(out, prompt=text, model=name, index=k, text_encoder=args.text_encoder,
+                                  lora=args.lora)
+            write_png(path, image, text={"parameters": parameters})
     except OSError as e:
         fail(e)
     o = out.params
@@ -298,6 +297,8 @@ def generate_image(args: argparse.Namespace) -> None:
         guide.append(f"shift {o['shift']:g}")
     if o.get("slg_layers") and o.get("slg_scale"):
         guide.append(f"skip-layer guidance {o['slg_scale']:g} on {','.join(map(str, o['slg_layers']))}")
+    if o["cfg_scale"] != 1 and o.get("cfg_reuse", 1) > 1:
+        guide.append(f"the negative branch every {o['cfg_reuse']} steps")
     per = (out.t_steps - out.t_first) / (out.steps - 1) if out.steps > 1 else out.t_steps
     sys.stderr.write(f"prompt: {total} tokens\n"
                      f"text encoder: {out.t_text:.2f} s; {out.steps} step{'s' * (out.steps > 1)} ({', '.join(guide)}{asked}): "
@@ -435,16 +436,14 @@ def main(argv: list[str] | None = None) -> None:
     if is_diffusers(args.model):
         generate_image(args)
         return
+    if args.lora:
+        fail("--lora is an image model's option (a diffusers directory as -m)")
     args.seed = SEED if args.seed is None else args.seed
     seed(args.seed)
     name = os.path.basename(args.model)
     t0 = time.perf_counter()
-    options = {"kv_k": args.kv_k, "mmproj": args.mmproj, "max_slices": args.max_slices,
-               "image_min_tokens": args.image_min_tokens, "image_max_tokens": args.image_max_tokens,
-               "moe_slots": args.moe_slots, **spec_options(args)}
-    options = {k: v for k, v in options.items() if v is not None}  # (``open_model``'s)
-    variables = {k: v for k, v in args.chat_template_kwargs.items() if k not in TEMPLATE_RESERVED} | \
-        ({} if args.reasoning_effort == "default" else {"reasoning_effort": args.reasoning_effort})
+    options = model_options(args)
+    variables = template_variables(args.chat_template_kwargs, args.reasoning_effort)
     if args.live:
         live(args, options)
         return
@@ -488,8 +487,7 @@ def main(argv: list[str] | None = None) -> None:
         constraint = structured.from_args(args)
         mask = None
         if constraint is not None:  # (the answer's: after the thought; not a raw prompt's)
-            v = structured.vocab(model.tokenizer, int(getattr(getattr(model, "cfg", None), "vocab_size", 0)),
-                                 sorted(model.eos_token_ids), markers=list(model.marks.ids))
+            v = model.vocab()
             opened = not args.raw and model.reasoning is not None and \
                 structured.ends_inside(model.tokenizer, token_ids(ids), model.reasoning[0])
             # (a model of blocks: the grammar holds its whole turn, its thoughts too)
@@ -517,9 +515,7 @@ def main(argv: list[str] | None = None) -> None:
         npu = model.load(capacity=capacity, prefill=not args.no_prefill)
     except NotImplementedError as e:
         fail(f"{name}: not supported yet: {e}")
-    npu.lookup = not args.no_lookup
-    if args.spec_draft_n_max is not None:
-        npu.DRAFTS = min(npu.DRAFTS, args.spec_draft_n_max)
+    npu.configure(lookup=not args.no_lookup, drafts=args.spec_draft_n_max)
     npu.prepare(longest)
     loaded(args, model, npu, t0, " + ".join(str(len(p)) for p in prompts) + " prompt tokens")
     for k, ids in enumerate(prompts):  # (a transcription's conversations one after another, each from an empty cache)

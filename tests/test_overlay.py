@@ -35,7 +35,9 @@ def test_txn_encoding() -> None:
     assert d[3] == 576 << 20 and d[4] & 0x3FFFFFFF == (4 << 20) | 2303 and d[5] == (2 << 24) | 575
     assert (d[5] >> 20) & 0xF == 0  # AxQoS stays 0
     # the stream of that BD: strips of 576 words from 4 regions 2304 words apart, then the next strips
-    off = txn.bd_offsets(4 * 576 * 4 * 3, (576, 4, 2304, 576)) // 4
+    i = np.arange(576 * 4 * 3)  # (the stream's words in order: their word offsets from the BD's address)
+    n0, n1, s1, s2 = 576, 4, 2304, 576
+    off = i % n0 + i // n0 % n1 * s1 + i // (n0 * n1) * s2
     assert off[0] == 0 and off[575] == 575 and off[576] == 2304 and off[4 * 576] == 576 and off[-1] == 3 * 2304 + 3 * 576 - 1
 
 
@@ -57,7 +59,7 @@ def test_sequence() -> None:
     a task carries a token only where a wait takes it (a wait covers its channel's earlier tasks: in-order
     completion), every token is taken, and sync(fills=True) leaves no task uncovered."""
     op = types.SimpleNamespace(ENDPOINTS={"A": (txn.MM2S, 0), "X0": (txn.MM2S, 1), "C": (txn.S2MM, 0)},
-                               BD_BASE={"A": 0, "X0": 4, "C": 8})
+                               BD_BASE={"A": 0, "X0": 4, "C": 8}, BD_COUNT={}, PACKET={})
     seq = Sequence(op)
     for i in range(11):
         seq.fill("A", i % 2, 0x8000_0000 + 4096 * i, 4096)
@@ -103,7 +105,7 @@ def test_sequence_inputs() -> None:
     """Sequence(inputs=("X",)): a sync first waits for the X fills (one wait per run of columns), so the
     next phase's X fills follow the drain wait without separate waits; the queue and token rules still hold."""
     op = types.SimpleNamespace(ENDPOINTS={"A": (txn.MM2S, 0), "X": (txn.MM2S, 1), "C": (txn.S2MM, 0)},
-                               BD_BASE={"A": 0, "X": 4, "C": 8})
+                               BD_BASE={"A": 0, "X": 4, "C": 8}, BD_COUNT={}, PACKET={})
     seq = Sequence(op, inputs=("X",))
     for c in range(COLS):
         seq.fill("A", c, 0x8000_0000 + 0x10000 * c, 1 << 20)
@@ -147,11 +149,10 @@ def test_overlay_idle_prologue(monkeypatch: pytest.MonkeyPatch) -> None:
     kernel = types.SimpleNamespace(dispatch=dispatch, dispatch_async=lambda buf, bufs, **n: ran.append(("queue", buf)),
                                    dispatch_wait=lambda **spin: ran.append(("wait", "")))
     dev = object.__new__(OverlayDevice)
-    dev._shared = {"stale": False}  # (its hardware context's)
-    dev._prog = types.SimpleNamespace(_kernel=lambda: kernel)
+    dev._prog = types.SimpleNamespace(kernel=lambda: kernel, overlay_stale=False)  # (its hardware context's)
     dev.buffers = {"W": object()}
     dev._prologue = types.SimpleNamespace(buffer="prologue", words=np.zeros(4, np.uint32))
-    dev._submitted, dev._rest = None, (None, ())
+    dev._submitted = None
     dev.stale, dev._turns, dev._last = True, 0, now[0]
     step = types.SimpleNamespace(buffer="step", durations=[], spin_after_us=lambda: -1, words=np.zeros(4, np.uint32))
     monkeypatch.setattr(overlay.portable, "FOREIGN_CONTEXTS", False)
@@ -177,7 +178,7 @@ def test_overlay_idle_prologue(monkeypatch: pytest.MonkeyPatch) -> None:
         assert go(IDLE_S) == [("run", "prologue")] * (wake - 1) + pro + run  # (idle)
         assert go(0.1) == run
     other = object.__new__(OverlayDevice)  # (another device of the hardware context, a drafter's: stale with it)
-    other._shared = dev._shared
+    other._prog = dev._prog
     other.stale = True
     assert go(0.1) == pro + run and not other.stale
     monkeypatch.setattr(overlay.portable, "FOREIGN_CONTEXTS", True)  # (Windows)

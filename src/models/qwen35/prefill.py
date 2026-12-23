@@ -156,6 +156,7 @@ class QwenPrefill(ChunkPrefill):
     CARRIED = ("PX", "PXN")  # (the residual, the next layer's input norm's panels)
     TAP_X = "PX"  # (the rows of a DFlash2 drafter's tap layer's input: the residual at the layer's start)
     CHUNKS: tuple[int, ...] = ()
+    gu_dual: set[bool] | None = None  # (a PARO checkpoint's: whether its gate / up GEMMs are dual, for every size's)
 
     def __init__(self, overlay: QwenOverlay, *, draft: object = None, dflash: object = None, precise: bool = False,
                  pack: bool = False):
@@ -319,7 +320,7 @@ class QwenPrefill(ChunkPrefill):
                 lay = plans[(self.layers[0], "gate_up")].layout
                 assert self.gu_paired or all(plans[(L, "gate_up")].layout == lay for L in self.layers), "one GJ layout"
                 dual = {bool(plans[(L, "gate_up")].gemms[0].op.dual) for L in self.layers}
-                assert len(dual) == 1 and getattr(self, "gu_dual", dual) == dual, "one down rotation (its RO objects)"
+                assert len(dual) == 1 and self.gu_dual in (None, dual), "one down rotation (its RO objects)"
                 self.gu_dual = dual
                 rots["down"] = rot(K=cfg.intermediate_size, bf16=True, narrow=True) if True in dual else \
                     rot(K=cfg.intermediate_size, gu=True, rows=None if self.gu_paired else (lay.pitch, lay.off["up"]))
@@ -706,7 +707,7 @@ class QwenPrefill(ChunkPrefill):
             qn = dev.view("PQN")
             for L in self.att:
                 o = self.qn_off[L]
-                w = np.concatenate([ov._f32(f"blk.{L}.attn_q_norm.weight"), ov._f32(f"blk.{L}.attn_k_norm.weight")])
+                w = np.concatenate([ov.f32(f"blk.{L}.attn_q_norm.weight"), ov.f32(f"blk.{L}.attn_k_norm.weight")])
                 qn[o:o + w.nbytes] = w.view(np.uint8)
             dev.flush("PQN")
         if "PCS" in own:
@@ -720,7 +721,7 @@ class QwenPrefill(ChunkPrefill):
             for (L, kind), off in self.ro_off.items():
                 objs = []
                 for name, norm in self._rot_tensors(L, kind):
-                    gamma = ov._f32(f"blk.{L}.{norm}.weight") if norm else None
+                    gamma = ov.f32(f"blk.{L}.{norm}.weight") if norm else None
                     row = row_floats(kind in ("down", "moe"))  # (16-token items: down's (any chunk size's), the MoE copy's)
                     objs.append(g.tensor(name).rot().tan_form(gamma, unit=True).pair_objects(row))
                 obj = np.concatenate(objs).reshape(-1)

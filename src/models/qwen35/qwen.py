@@ -33,7 +33,7 @@ probability pays for the step's slot and the drafter's step (``OverlayModel._wor
 token sampled from the model's logits at its position is that draft. A step of drafts leaves the GDN states uncommitted:
 the next one replays the accepted tokens.
 
-Several sequences (``NpuQwen(sequences=N)``; a dense model whose formats run on the design of 8 slots,
+Several sequences (``NpuQwen(sequences=N)``; a dense model without hyper-connections on the design of 8 slots,
 ``overlay.runs_eight``: MiniCPM-V's, the 9B, the 27B models; the first two's own design is of 4, ``overlay.slots_of``): the
 device holds the KV caches and the GDN states, objects and conv states of each, and the model has a lane for each
 (``OverlayModel.lanes``); the lanes that generate share their decode steps, a step's 8 slots dealt to them
@@ -54,7 +54,7 @@ import logging
 import os
 import time
 from collections import abc
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from concurrent.futures import Future
 
 import numpy as np
@@ -79,8 +79,8 @@ from ..overlay_model import OverlayModel, Readout
 from ..qwen3vl import host as qwen3vl_host
 from ..qwen3vl import npu as qwen3vl_npu
 from ..readouts import READOUT_VOCAB, readout_model
-from ..sampling import Mask, Penalties, Probs, Sampling
-from ..sequence import MEDIA, Sequence, embedding_rows, token_ids
+from ..sampling import Penalties, Sampling
+from ..sequence import MEDIA, Sequence, token_ids
 from ..spec_options import drafter_type
 from ..tokenizer import BpeTokenizer, chat_prompt
 from .draft import HeadTable, QwenDraft, draft_formats, draft_gate_up, draft_image
@@ -153,7 +153,19 @@ def spine16(gguf: GGUFFile, cfg: QwenConfig, dflash: str | None) -> bool:
     """Whether a model with the block drafter of file ``dflash`` runs the design of 16 slots: a DSpine drafter of a dense
     model (rounds of up to 15 drafts, the drafter on that design too: ``DSpineOverlay``; with a PARO checkpoint, of a
     design of 4 slots, an MoE model or several sequences it refuses the model)."""
-    return bool(dflash) and bool(DSpineConfig.of(GGUFFile(dflash))) and not cfg.moe and not getattr(gguf, "paro_bits", 0)
+    return bool(dflash) and bool(DSpineConfig.of(GGUFFile(dflash))) and not cfg.moe and not gguf.paro_bits
+
+
+def app_image(gguf: GGUFFile, cfg: QwenConfig, *, mtp: bool, dflash: str | None, eight: bool, pool: int = 0,
+              generates: bool = True) -> QwenImage:
+    """The weight image the app lays out for the model with the block drafter of file ``dflash`` (None: none): under a
+    DSpine drafter (``spine16``) that of the design of 16 slots, which takes none of the other options; else
+    ``QwenImage``'s with ``mtp``, ``eight`` and ``pool``, a readout model's (``generates`` False) without an LM head."""
+    taps = dflash_taps(dflash)
+    if spine16(gguf, cfg, dflash):
+        return QwenImage(gguf, cfg, mtp=False, dflash=taps, sixteen=True)
+    return QwenImage(gguf, cfg, mtp=mtp, vocab=None if generates else READOUT_VOCAB, pairs=generates, dflash=taps,
+                     eight=eight, pool=pool)
 
 
 def block_drafter(target: QwenOverlay, path: str) -> DFlashOverlay:
@@ -176,7 +188,7 @@ class NpuQwen(OverlayModel):
     device holds (module docstring: no DFlash2 drafter then; ``lanes``: the model of each)."""
 
     recurrent = True  # (the GDN layers' states hold the whole sequence)
-    LANE_SHARED = (*OverlayModel.LANE_SHARED, "gguf", "causal", "STEP_COST", "dflash", "flash")
+    LANE_SHARED = (*OverlayModel.LANE_SHARED, "gguf", "causal", "STEP_COST", "engram", "dflash", "flash", "_mask")
     LANE_OWN = (*OverlayModel.LANE_OWN, "rope_next", "_prompting", "_x", "mtp", "_hid", "_etail", "_etail_ahead",
                 "_etail_step")
     rope_next = 0  # (the M-RoPE position of the next text token)
@@ -228,8 +240,6 @@ class NpuQwen(OverlayModel):
             self.STEP_COST = (1.0, 1.19, 1.31, 1.41, 1.59, 1.66, 1.80, 1.87)
         elif cfg.hc:
             self.STEP_COST = (1.0, 1.28, 1.51, 1.71)  # (Qwen4 at 1K: 47.9 ms for one slot)
-        elif cfg.moe and self.overlay.SLOTS == 8:  # (35B-A3B's transactions at 1K on the design of 8 slots)
-            self.STEP_COST = (1.0, 1.24, 1.50, 1.76, 2.0, 2.18, 2.37, 2.49)
         elif cfg.moe:
             self.STEP_COST = (1.0, 1.33, 1.60, 1.86)  # (35B-A3B at 1K: the slots route to different experts)
         elif self.overlay.SLOTS == 16:  # (27B's design of 16 slots: past 8 its GEMVs run both lanes, its GDN and attention
@@ -245,7 +255,7 @@ class NpuQwen(OverlayModel):
                                          dflash=self.dflash, precise=readout, pack=readout))
         self._open()
         gguf.release()
-        self._w_out = None if cfg.hc else self.overlay._f32("output_norm.weight")  # (hyper-connections: the head's mixer)
+        self._w_out = None if cfg.hc else self.overlay.f32("output_norm.weight")  # (hyper-connections: in head_mix)
         self.position = 0
         self._open_lanes()
 
@@ -256,7 +266,7 @@ class NpuQwen(OverlayModel):
             self.drafter.gguf.release()
         if self.dflash is not None:
             self.dflash.load()
-            self._mask = self._rows([self.dflash.cfg.mask_token])[0]
+            self._mask = self._embed([self.dflash.cfg.mask_token])[0]
 
     def _prepare_steps(self) -> None:
         """(``prepare`` builds the steps' transactions; several sequences: their shared steps' now)"""
@@ -268,10 +278,6 @@ class NpuQwen(OverlayModel):
         super()._open_lanes()
         for lane in self.lanes[1:]:
             lane.mtp = MtpDrafting(lane) if self.mtp is not None else None
-
-    @property
-    def capacity(self) -> int:
-        return self.overlay.max_positions
 
     @property
     def _follows(self) -> bool:
@@ -372,22 +378,17 @@ class NpuQwen(OverlayModel):
         if self.mtp is not None:
             self.mtp.set_state(state)
 
-    def _rows(self, tokens: list[int] | Sequence) -> np.ndarray:
-        """The tokens' embeddings (n, hidden) fp32 (``sequence.embedding_rows``)."""
-        return embedding_rows(self.gguf, tokens, self.cfg.hidden_size)
-
     def _chunk_inputs(self, tokens: list[int] | Sequence, *, first: bool) -> tuple:
         """(and the Engram's: the chunk's rows and ids (``_engram``), after the sequence's window or, ``first`` False,
         the one after the chunk prepared before it; a first chunk's rows a Future: gathered while its first layer
         runs, ``HcPrefill.run``)"""
         if self.engram is None:
-            return (self._rows(tokens),)
+            return super()._chunk_inputs(tokens, first=first)
         before = self._etail if first else self._etail_ahead
         ids = self._engram_ids(tokens)
-        k = self.engram.cfg.ngram - 1
-        self._etail_ahead = (*before, *map(int, ids))[-k:] if k else ()
+        self._etail_ahead = self.engram.window(before, ids)
         rows = self._pool.submit(self.engram.embed, ids, before) if first else self.engram.embed(ids, before)
-        return self._rows(tokens), rows, ids
+        return self._embed(tokens), rows, ids
 
     @alone
     def prompt(self, tokens: list[int] | Sequence, *, logits: bool = False,
@@ -424,9 +425,8 @@ class NpuQwen(OverlayModel):
             out = super().steps(tokens, logits=logits, commit=commit, branch=branch, **eng)
             self.rope_next += n
         if eng:  # (the window after the step's tokens; a round's step: after its kept ones, ``_kept``)
-            k = self.engram.cfg.ngram - 1
             self._etail_step = self._etail
-            self._etail = (*self._etail, *map(int, ids))[-k:] if k else ()
+            self._etail = self.engram.window(self._etail, ids)
         if self._rounds is not None and self.mtp is not None:  # (while the device is the lane's)
             self._hid = self.overlay.hiddens(n)
         if commit and self._follows:
@@ -473,17 +473,12 @@ class NpuQwen(OverlayModel):
             return 0
         return super()._chunk(left, position, steps=steps)
 
-    def _chunk_logits(self, token: int, n: int) -> np.ndarray:
-        """(the LM head alone on the chunk's last output row)"""
-        x = self.prefill.hidden(n - 1)
-        return self._dispatch(lambda: self.overlay.logits_of(x))
-
     # ------------------------------------------------------------------
     # Drafts (``drafting``)
     # ------------------------------------------------------------------
 
     def _step_inputs(self, tokens: list[int] | Sequence) -> tuple:
-        self._x = self._rows(tokens)
+        self._x = self._embed(tokens)
         return (self._x,)
 
     def _prefill_run(self, args: tuple, T: int, n: int, sets: abc.Sequence[int] | None = None) -> None:
@@ -497,8 +492,7 @@ class NpuQwen(OverlayModel):
             x, rows, ids = args
             self.prefill.run(x, self.position, T, engram=rows)
             self.stale()
-            k = self.engram.cfg.ngram - 1
-            self._etail = (*self._etail, *map(int, ids))[-k:] if k else ()
+            self._etail = self.engram.window(self._etail, ids)
         else:
             super()._prefill_run(args, T, n, sets)
         if mtp is not None:
@@ -529,25 +523,13 @@ class NpuQwen(OverlayModel):
         if mtp is not None:
             mtp.after_prefill(group[-1][1], sum(n for _, n in group))
         if self.engram is not None:
-            k = self.engram.cfg.ngram - 1
             for a in args:
                 ids = (a.result() if isinstance(a, Future) else a)[2]
-                self._etail = (*self._etail, *map(int, ids))[-k:] if k else ()
+                self._etail = self.engram.window(self._etail, ids)
 
     def draft(self, token: int, n: int) -> list[int]:
         """The MTP drafter's guesses of up to n tokens after ``token`` (``MtpDrafting.draft``)."""
         return self.mtp.draft(token, n)
-
-    def generate(self, logits: np.ndarray, max_tokens: int, sampling: Sampling, prompt: abc.Sequence[int] = (),
-                 mask: Mask | None = None, probs: Probs | None = None, *, drafts: int | None = None) -> Iterator[int]:
-        """(the drafter's table follows the prompt and each token: ``HeadTable.see``)"""
-        see = self._table.see if self._follows else None
-        if see is not None:
-            see(token_ids(prompt))
-        for token in super().generate(logits, max_tokens, sampling, prompt, mask, probs, drafts=drafts):
-            if see is not None:
-                see((token,))
-            yield token
 
     def _mtp(self, token: int, k: int, penalties: Penalties) -> list[int]:
         return self.draft(token, k) if self.flash is None else self.flash.block(token, k)
@@ -577,7 +559,7 @@ class NpuQwen(OverlayModel):
         M-RoPE rows first (text from ``rope_next``); it commits no GDN state (``_kept`` accepts its kept tokens)."""
         p, n = self.position, len(tokens)
         if p + n <= self.capacity:
-            self.overlay._ropes[self.seq][p:p + n] = self.rope_next + np.arange(n)[:, None]
+            self.overlay.ropes[self.seq][p:p + n] = self.rope_next + np.arange(n)[:, None]
         out = self._joined(tokens)
         self.rope_next += self._round.n
         return out
@@ -615,8 +597,7 @@ class NpuQwen(OverlayModel):
         self.position = p + m
         self.rope_next -= S - m
         if self.engram is not None:  # (the Engram's window after the kept tokens)
-            k = self.engram.cfg.ngram - 1
-            self._etail = (*self._etail_step, *tokens[:m])[-k:] if k else ()
+            self._etail = self.engram.window(self._etail_step, tokens[:m])
         if fd is not None:
             fd.kept(p, m, won, S, L)
         elif mtp:
@@ -656,6 +637,7 @@ class Qwen(Model):
     markers = QWEN_MARKERS  # (Qwen3.5 / 3.6 / 3.8's user-defined tokens, Qwen4's control tokens: the text keeps them)
     turn, user_turn = "<|im_start|>", "<|im_start|>user"
     projectors = minicpmv_npu.PROJECTORS + qwen3vl_npu.PROJECTORS
+    _image_prompt: Callable[..., Sequence] | None = None  # (``vision``'s: how its images go into a prompt)
 
     def _eight(self) -> bool:
         """Whether the model's design runs steps of 8 tokens with a drafter (``drafts_eight``)."""
@@ -688,7 +670,7 @@ class Qwen(Model):
         if kind == "draft-dflash" and self.cfg.moe and not self.cfg.hc:
             raise ValueError(f"{path}: a DFlash2 drafter drafts for a dense model or Qwen4, not for this MoE model "
                              "(its image has no drafter head): --spec-type draft-mtp drafts with its MTP drafter")
-        self.paro = bool(getattr(self.gguf, "paro_bits", 0))  # (a PARO checkpoint: no MTP tensors)
+        self.paro = bool(self.gguf.paro_bits)  # (a PARO checkpoint: no MTP tensors)
         wide = wide_tiles(self.gguf, self.cfg) if kind == "draft-dflash" or kind == "auto" and qwen_dflash_of(path) \
             else []
         if kind == "draft-dflash" and wide:
@@ -705,13 +687,10 @@ class Qwen(Model):
         self.mtp = None if self.dflash is not None or kind == "none" else draft_model or ""
         # (a readout model's image: no LM head, its half regions unpaired; ``qwen35.image``; a drafter's design of 8
         # slots pages every format, the head screened whatever the file's count of them: ``eight``)
-        sixteen = spine16(self.gguf, self.cfg, self.dflash)  # (the design of 16 slots: ``NpuQwen``'s)
 
         def lay_out(eight: bool, pool: int = moe_slots) -> QwenImage:
-            if sixteen:
-                return QwenImage(self.gguf, self.cfg, mtp=False, dflash=dflash_taps(self.dflash), sixteen=True)
-            return QwenImage(self.gguf, self.cfg, mtp=self.mtp == "", vocab=None if self.generates else READOUT_VOCAB,
-                             pairs=self.generates, dflash=dflash_taps(self.dflash), eight=eight, pool=pool)
+            return app_image(self.gguf, self.cfg, mtp=self.mtp == "", dflash=self.dflash, eight=eight, pool=pool,
+                             generates=self.generates)
 
         eight = (self.mtp is not None or self.dflash is not None) and self._eight()
         image = lay_out(eight)
@@ -763,20 +742,14 @@ class Qwen(Model):
     def encode(self, text: str) -> list[int]:
         return self.tokenizer.encode(text)
 
-    def chat(self, messages: list[dict[str, object]], *, think: bool = False,
-             tools: list[dict[str, object]] | None = None, preserve: bool = False,
-             variables: dict[str, object] | None = None) -> list[int] | Sequence:
-        text = chat_prompt(self.gguf, messages, enable_thinking=think, tools=tools, preserve_thinking=preserve,
+    def chat_text(self, messages: list[dict[str, object]], *, think: bool = False,
+                  tools: list[dict[str, object]] | None = None, preserve: bool = False,
+                  variables: dict[str, object] | None = None) -> str:
+        return chat_prompt(self.gguf, messages, enable_thinking=think, tools=tools, preserve_thinking=preserve,
                            template=self.chat_template, **(variables or {}))
-        images = [p["image"] for m in messages if isinstance(m.get("content"), list) for p in m["content"]
-                  if isinstance(p, dict) and p.get("type") == "image"]
-        if not images:
-            return self.tokenizer.encode(text)
-        if self.vision is None:
-            raise ValueError(f"{self.name}: images need its vision encoder (an mmproj file)")
-        seq = self._image_prompt(text, images, self.tokenizer.encode, self.vision.sequence)
-        self.vision_ran()
-        return seq
+
+    def chat_ids(self, text: str, messages: list[dict[str, object]]) -> list[int] | Sequence:
+        return self.image_ids(text, messages, self._image_prompt)
 
     def sampling(self, *, think: bool = False) -> Sampling:
         """The file's sampling (general.sampling.*), else the model card's."""
@@ -791,11 +764,8 @@ class Qwen(Model):
 
     @property
     def parallel(self) -> bool:  # type: ignore[override]
-        """(a dense chat model whose tile formats, a screened LM head's plane among them, run on the design of 8 slots:
-        ``overlay.runs_eight``)"""
-        if not (self.generates and self.cfg.causal):
-            return False
-        return runs_eight(self.cfg, QwenImage(self.gguf, self.cfg, mtp=self._own()).formats())
+        """(a dense chat model without hyper-connections: ``overlay.runs_eight``)"""
+        return self.generates and self.cfg.causal and runs_eight(self.cfg)
 
     def _need(self, capacity: int) -> int:
         """Bytes a session of ``capacity`` positions holds besides the weight image (``FIT_*``), its drafter's among

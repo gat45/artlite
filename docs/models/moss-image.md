@@ -5,7 +5,12 @@ renders text in them (English and Chinese). A 42-block diffusion transformer (Di
 patches of FLUX.2's latents, conditioned by the hidden states of Qwen3.5-9B's text model, and FLUX.2's small VAE
 decoder turns them into pixels. MOSS-Image-SFT, the fine-tuned model, is the one to use; MOSS-Image-Base is its
 pretrained base. Artlite runs the official pipeline (`pipeline_moss_image.py` and its app's options) with all three
-networks on the NPU. Running it: [artlite-cli](../cli.md#images).
+networks on the NPU. Running it: [artlite-cli](../cli.md#images), or [artlite-server](../server.md#images) with
+OpenAI's and AUTOMATIC1111's image APIs:
+
+```bash
+artlite-server -m OpenMOSS-Team/MOSS-Image-SFT
+```
 
 ```bash
 artlite-cli -m OpenMOSS-Team/MOSS-Image-SFT -o note.png -p 'A wide view of a refrigerator beside a kitchen counter with a fruit bowl. A small sticky note on the refrigerator door is handwritten in Chinese:“
@@ -17,9 +22,9 @@ artlite-cli -m OpenMOSS-Team/MOSS-Image-SFT -o note.png -p 'A wide view of a ref
 <img alt="A silver refrigerator beside a kitchen counter with a bowl of fruit; a yellow sticky note on its door reads, handwritten in Chinese, 记得买牛奶和鸡蛋！牛奶两盒，鸡蛋一打。顺便带一袋面包。" src="../images/moss-image-example.jpg" width="512">
 
 ```
-MOSS-Image-SFT (MOSS-Image): loaded in 8.2 s (DiT 1.3 s, VAE decoder 0.1 s, text encoder 6.7 s); 15.0 GB of RAM, 16.0 at most
+MOSS-Image-SFT (MOSS-Image): loaded in 8.2 s (DiT 1.6 s, VAE decoder 0.1 s, text encoder 6.5 s); 14.9 GB of RAM, 16.1 at most
 prompt: 62 tokens
-text encoder: 0.17 s; 50 steps (euler, cfg scale 3, shift 5): 150.22 s (the first 12.88 s, then 2.80 s per step); VAE decoder: 0.42 s
+text encoder: 0.17 s; 50 steps (euler, cfg scale 3, shift 5): 132.43 s (the first 5.69 s, then 2.59 s per step); VAE decoder: 0.37 s
 note.png: 1024x1024, seed 42
 ```
 
@@ -38,6 +43,10 @@ $ARTLITE_MODELS_DIR/OpenMOSS-Team/MOSS-Image-SFT/     (the diffusers directory, 
 uvx --from huggingface_hub hf download OpenMOSS-Team/MOSS-Image-SFT \
     --local-dir ~/.artlite/models/OpenMOSS-Team/MOSS-Image-SFT
 ```
+
+MOSS-Image-Base has the same layout and runs the same way (`-m OpenMOSS-Team/MOSS-Image-Base`), at the same speed.
+Only its `transformer/` differs from SFT's: beside a downloaded SFT, its `text_encoder/` and `vae/` can be links to
+SFT's.
 
 The text encoder can also come from a Qwen3.5-9B GGUF file (`--text-encoder`, below), but the directory still needs
 `text_encoder/config.json` and `tokenizer/`.
@@ -61,6 +70,8 @@ others use the official pipeline's names.
 | `--slg-start X`, `--slg-stop X` | the window in which both skips apply, as fractions of the steps (default 0 and 1) |
 | `-s N`, `--seed` | the noise's seed (default 42; -1 draws one, and stderr reports it) |
 | `-b N`, `--batch-count` | images of the prompt in one run, the official `num_images_per_prompt` (default 1) |
+| `--lora FILE[:SCALE],...`, `--lora-scaled` | LoRA files merged into the DiT's weights at the load, each with a strength (default 1): [LoRAs](#loras) |
+| `--cfg-reuse N` | the negative branch runs in every N-th step only and its guidance is kept between (default 1: every step, as the official pipeline): [Fewer steps and branches](#fewer-steps-and-branches) |
 | `--text-encoder FILE` | a Qwen3.5-9B GGUF file as the text encoder (default: `text_encoder/`) |
 | `-o FILE` | the PNG file (default `output.png`; several images: `<stem>_1.png`, `<stem>_2.png`, ...) |
 
@@ -73,6 +84,8 @@ model card recommends 1M to 2M pixels.
 `-b N` draws the noise of all N images at once, as the official pipeline does, and image k takes the k-th slice of it.
 sd-cli's `-b` instead runs N images with the seeds seed, seed + 1, ...; so does a loop over `-s`.
 
+Each PNG holds these settings as text ([artlite-cli](../cli.md#images)).
+
 ## Prompts
 
 - Natural language, tag lists (`best quality, 1girl, silver hair, ...`), or a layout: a JSON object with
@@ -84,6 +97,53 @@ sd-cli's `-b` instead runs N images with the seeds seed, seed + 1, ...; so does 
   watermark, jpeg artifact` as the negative prompt; the pipeline's defaults (and Artlite's) leave both empty.
 - A prompt is read up to 4096 tokens (the official `max_sequence_length`), its chat template included; stderr prints
   the prompt's tokens and warns when the rest is cut.
+
+## LoRAs
+
+`--lora` takes the safetensors files that ComfyUI, the common trainers (kohya's scripts, ai-toolkit, SimpleTuner,
+musubi-tuner, LyCORIS), diffusers and PEFT write for MOSS-Image, as a path or a file of the models directory:
+
+```bash
+artlite-cli -m OpenMOSS-Team/MOSS-Image-SFT --lora style.safetensors:0.8,character.safetensors -p '...'
+```
+
+- Taken: LoRA, LoKr, LoHa and DoRA changes of any of the DiT's matrices, and differences of weights, norms and biases
+  (`diff`, `diff_b`). Of 1825 different MOSS-Image LoRA files published on Hugging Face, 1795 load.
+- The strengths add up as in ComfyUI. A strength of 1 is the trainer's scale: `alpha / rank` where the file or its
+  PEFT configuration has an alpha, else 1.
+- Refused, with the tensor's name: files that carry more than such changes (control adapters with inputs of their own,
+  a replaced timestep embedder, custom adapters), and LoRAs of other models.
+- They are merged at the load, before the weights are packed for the NPU: a step takes the time it takes without
+  them, and the load ~2 s more (LoKr ~4 s). Changing a strength means loading again.
+- The NPU's weights have 7-bit mantissas in blocks of 8, a coarser grid than most LoRAs' changes, so a change is
+  rounded up or down at random, in proportion, which keeps its effect; the same files give the same weights each time.
+
+## Fewer steps and branches
+
+A step-distilled LoRA makes an image in a few steps without guidance. With
+[MOSS-Image-SFT-4-steps](https://huggingface.co/akhaliq/MOSS-Image-SFT-4-steps) (a 4-step file and a 3-step file) a
+1024 x 1024 image takes 6 s instead of 130 s (8 s for the first one of a process; 19 s from the command to the PNG):
+
+```bash
+artlite-cli -m OpenMOSS-Team/MOSS-Image-SFT --steps 4 --cfg-scale 1 -p '...' \
+    --lora akhaliq/MOSS-Image-SFT-4-steps/moss_image_sft_4step_v2.0.safetensors
+```
+
+The options are the model card's: `--cfg-scale 1`, 4 steps (3 for the 3-step file), 6 to 8 above 1024 x 1024. A seed's
+image is composed differently than with 50 steps.
+
+Without a LoRA, at 1024 x 1024:
+
+| options | time of an image | LPIPS to the 50-step image, six prompts |
+|---|---|---|
+| (the defaults: 50 steps, both branches in each) | 129 s | |
+| `--cfg-reuse 2` | 101 s | 0.06 - 0.33 |
+| `--steps 25` | 65 s | 0.11 - 0.34 |
+
+`--cfg-reuse N` runs the negative branch in every N-th step and keeps the guidance (the difference of the two branches)
+for the steps between, which run the positive branch alone, in about half the time. Both keep the composition of most
+images and change details. On the six test prompts (posters, signs, a handwritten note, an infographic) both, and the
+4-step LoRA, rendered every quoted text exactly but for one punctuation mark.
 
 ## How it runs
 
@@ -112,21 +172,20 @@ differently (another layout of the same scene, the text still exact).
 
 | size | a step | 50 steps | the first image of a size: its programs built | VAE decoder |
 |---|---|---|---|---|
-| 512² | 0.63 s | 32 s | +2.9 s | 0.3 s |
-| 1024² | 2.80 s | 140 s | +10 s | 0.4 s |
-| 2048² | 19.4 s | 16.2 min | +35 s | 3.3 s |
+| 512² | 0.61 s | 31 s | +1.8 s | 0.1 s |
+| 1024² | 2.57 s | 129 s | +3.1 s | 0.4 s |
+| 2048² | 16.1 s | 13.4 min | +5.8 s | 1.9 s |
 
-The example above takes 160 s from the command to the PNG; with the page cache dropped (the checkpoint read from an
-NVMe drive), 166 s: the load 14.1 s instead of 8.2 (the text encoder's 16.8 GB of safetensors 9.0 s instead of 6.7),
-the first step 13.0 s (its programs built), 49 steps of 2.80 s, the decoder 0.4 s. `-b N` makes a step N times
-longer, so a batch saves no time per image (512²: 0.60 s instead of 0.63; 1024²: 2.88 s instead of 2.80).
+The example above takes 142 s from the command to the PNG. Its load, 8.2 s with the checkpoint in the page cache,
+otherwise takes as long as the drive needs for 27 GB: 14 s at 2 GB/s, 33 s at 0.9 GB/s. `-b N` makes a step N times
+longer, so a batch saves no time per image (`-b 4`: 0.59 s instead of 0.61 at 512², 2.64 s instead of 2.57 at 1024²).
 
-At 1024² the process holds 16.5 GB and peaks at 16.8 GB during a step; at 2048² it peaks at 20.1 GB. That is the
-networks' weights in the NPU's formats (the text encoder's 7.85 GB of bfp16 tiles and the DiT's 5.4 GB, where the
-checkpoint's BF16 files take 27 GB), their activations and programs, and ~1 GB of host memory; it stays flat over steps
-and images. Loading peaks at 16.0 GB. A batch adds its activations (1024² with `-b 5`: 19.9 GB). The XRT backend
-(Windows' code path) holds 0.3-0.7 GB more (its 1 GB region of small buffers is pinned whole) at the same speed. With Linux before 7.2 (one 64 MB device heap) the programs
-that do not fit it run from one shared buffer, at the same speed and memory.
+At 1024² the process peaks at 16.6 GB, at 2048² at 19.3 GB. That is the networks' weights in the NPU's formats (the
+text encoder's 7.85 GB of bfp16 tiles and the DiT's 5.4 GB, where the checkpoint's BF16 files take 27 GB), their
+activations and programs, and ~1 GB of host memory; it stays flat over steps and images. Loading peaks at 16.1 GB. A
+batch adds its activations (1024² with `-b 4`: 18.1 GB). The XRT backend (Windows' code path) holds 0.3-0.7 GB more
+(its 1 GB region of small buffers is pinned whole) at the same speed. With Linux before 7.2 (one 64 MB device heap)
+the programs that do not fit it run from one shared buffer, at the same speed and memory.
 
 The first run ever compiles the networks' NPU designs (~140 s for the text encoder; [build
 cache](../install.md#build-cache)).

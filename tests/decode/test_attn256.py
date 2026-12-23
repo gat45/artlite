@@ -256,7 +256,7 @@ def _attention(size: str, p: int, S: int, split: int, rec: bool, far: float = 1.
     dev.alloc("REC", COLS * nr)
     if ctl:  # (the shim BDs of the streams: A's host transfers on BDs 0 .. 2)
         op.BD_COUNT = {"A": 3}
-        QG.check_route(cdo.values(os.path.dirname(op._program.insts_path)), range(COLS))
+        QG.check_route(cdo.values(os.path.dirname(op.program.insts_path)), range(COLS))
         dev.alloc("CTL", COLS * QG.ctl_bytes(1))
         cv = dev.view("CTL").view(np.uint32)
         for c in range(nph if rounds else COLS):
@@ -340,8 +340,8 @@ def _attention(size: str, p: int, S: int, split: int, rec: bool, far: float = 1.
             inputs(u)
         for c in range(nph if rounds else COLS):
             seq.fill("A", c, dev.address("CTL", c * QG.ctl_bytes(1)), 4 * QG.BLOCK0_LEN, packet=False)
-            seq.device_task("A", c)
-            seq.device_task("A", c)
+            seq.device_task(c)
+            seq.device_task(c)
     elif gather:
         for u in range(len(rnds)):
             inputs(u)
@@ -359,7 +359,7 @@ def _attention(size: str, p: int, S: int, split: int, rec: bool, far: float = 1.
         for c in range(nph if rounds else COLS):
             seq.txn.maskpoll32(lock[c], QG.DONE, 0x3F)
             seq.txn.write32(lock[c], 0)
-            seq.device_done("A", c)
+            seq.device_done(c)
     seq.sync(fills=True)
     dev.dispatch(Transaction(dev, seq.words()))
     dev.fetch("OUT")

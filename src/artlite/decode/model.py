@@ -1,11 +1,12 @@
 """The host side every model's decode overlay shares (``ModelOverlay``; the attention models' skeleton:
-``decode.attn_overlay``; qwen35's: ``qwen35.overlay``): the weight image's buffer (a ``WeightBuffer``'s adopted, or packed at ``load``), the buffers'
-layout (``_take``), the residual-slice objects (F_LOADR), the phases' K-group input regions (``InputRegion``) and their
-metadata objects, a K group's input fills, the drains of a column's outputs into a phase's x and of the LM head's into
-LOGITS, a column-major image's weight runs, the transaction of a step per slot count, first layer and pattern of
-sub-steps (``StepKey``; built at its first use or ahead: ``prepare``) and its vectorized BD patches (``_bd_words``), a
-step's x and logits, the LM head alone (``logits_of``); a sequence's state as host copies (a prompt cache's:
-``read_records`` / ``write_records``, the KV caches' records of positions; ``snapshot`` / ``restore``, the rest).
+``decode.attn_overlay``; the head_dim-256 gated attention's, qwen35's and Spark-X's: ``decode.attn256_overlay``): the
+weight image's buffer (a ``WeightBuffer``'s adopted, or packed at ``load``), the buffers' layout (``take``), the
+residual-slice objects (F_LOADR), the phases' K-group input regions (``InputRegion``) and their metadata objects, a K
+group's input fills, the drains of a column's outputs into a phase's x and of the LM head's into LOGITS, a column-major
+image's weight runs, the transaction of a step per slot count, first layer and pattern of sub-steps (``StepKey``; built
+at its first use or ahead: ``prepare``) and its vectorized BD patches (``bd_words``), a step's x and logits, the LM head
+alone (``logits_of``); a sequence's state as host copies (a prompt cache's: ``read_records`` / ``write_records``, the KV
+caches' records of positions; ``snapshot`` / ``restore``, the rest).
 
 Several sequences on the device (``sequences``): each has its own buffers of ``SEQ`` (its caches) and its ``VRing``;
 ``select`` makes one the overlay's (its buffers under their plain names: what a step of one sequence, a prompt and the
@@ -19,15 +20,14 @@ step's transaction (``_build``), its sub-steps (``subs``, repeating every ``peri
 (``_set_position``: with ``AHEAD`` it takes ``ahead`` and returns whether the step was patched) and ring bookkeeping
 (``_ran``), the LM head's phase alone (``_lm_phase``), its caches' rows (``cache_rows``) and rings (``rings``).
 
-Map: the buffers' layout ``_take``, ``_add_inputs``, ``_sizes``; a phase's metadata objects ``_groups``
-(``phases.groups``), ``_meta``, ``_sp`` (M_SP: the input's slots per k block), written per slot count by ``_metas`` /
-``_meta_writes``; its transfers ``_inputs`` (``protocol.input_fill``: the X objects the cores count,
-``decode.counts``), ``_values_to`` / ``_logits_out`` (drains), ``_weight_run`` / ``_group_fills`` (A fills); a step's
+Map: the buffers' layout ``take``, ``_add_inputs``, ``_sizes``; a phase's metadata objects ``_groups``
+(``phases.groups``), ``_meta``, ``sp`` (M_SP: the input's slots per k block), written per slot count by ``_metas`` /
+``_meta_writes``; its transfers ``input_fills`` (``protocol.input_fill``: the X objects the cores count,
+``decode.counts``), ``values_to`` / ``_logits_out`` (drains), ``weight_run`` / ``_group_fills`` (A fills); a step's
 transaction ``_transaction`` (``_build`` per ``StepKey``) and its patches ``_set_position``, ``_set_parts``,
-``_bd_words``; the LM head of a design of 16 slots in row ranges ``_lm_ranges``, ``_lm_meta_writes``, ``_lm_ranged``.
+``bd_words``; the LM head of a design of 16 slots in row ranges ``_lm_ranges``, ``_lm_meta_writes``, ``_lm_ranged``.
 """
 
-import inspect
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -38,7 +38,7 @@ from ml_dtypes import bfloat16
 
 from .. import txn
 from ..formats import has_tile_format, tile_format
-from ..gguf_model import GGUFFile
+from ..gguf_model import GGUFFile, tensor_f32
 from ..operators.design import COLS
 from ..operators.util import rup
 from ..overlay import OverlayDevice, Sequence, Transaction, Transactions, WeightBuffer
@@ -226,7 +226,7 @@ class ModelOverlay:
     IMAGE: ClassVar[type[TileImage]]  # its image class: (gguf, cfg, layers=, vocab=)
     # (the next step's position patched into a second transaction while a step runs: ``_run``. The model's ``_set_position``
     # takes ``ahead`` and returns False when it did not patch the step, its ``_build`` the buffer ``b`` of the two
-    # transactions: checked at construction)
+    # transactions)
     AHEAD: ClassVar[bool] = False
     AHEAD_PREPARED: ClassVar[bool] = True  # (``prepare`` builds both buffers' transactions; else the second at its first use)
     # the phases whose input the helper norms (a hidden size of part of a K chunk: their inputs' padding k kept zero,
@@ -238,12 +238,13 @@ class ModelOverlay:
     # the packer's threads where ``load`` packs the image (no ``weights``; 0: one per physical core)
     PACK_THREADS: ClassVar[int] = 0
     rings = (0, 0)  # (byte offset, bytes) in KV of the attention layers' rings (``vring``), set by ``_plan``
-    expert_pool: Any = None  # (an MoE model's image of an expert pool: its ``moe.pool.ExpertPool``, set at ``load``)
+    # (an MoE model's image of an expert pool: its ``moe.pool.ExpertPool`` and its steps' ``moe.mailbox.Mailbox``, set at
+    # ``load``)
+    expert_pool: Any = None
+    mailbox: Any = None
 
     def __init__(self, gguf: GGUFFile, *, layers: list[int] | None, vocab: int | None, weights: WeightBuffer | None,
                  image: TileImage | None = None, sequences: int = 1):
-        if self.AHEAD and "ahead" not in inspect.signature(self._set_position).parameters:
-            raise TypeError(f"{type(self).__name__}.AHEAD: its _set_position takes no `ahead`")
         if sequences < 1 or (sequences > 1 and not self.SEQ):
             raise ValueError(f"{sequences} sequences: {type(self).__name__} holds one")
         self.gguf = gguf
@@ -264,22 +265,22 @@ class ModelOverlay:
         self.sequences, self.seq = sequences, 0  # (the sequences the device holds; the selected one: ``select``)
         # (the attention layers' rings: which open records they hold, which caches a prefill wrote; per sequence, ``vring``
         # the selected one's)
-        self._vrings = [VRing() for _ in range(sequences)]
-        self.vring = self._vrings[0]
+        self.vrings = [VRing() for _ in range(sequences)]
+        self.vring = self.vrings[0]
         # (overlays that hold the same sequences beside this one, selected with it: a drafter's records of each)
         self.followers: list[ModelOverlay] = []
-        self._layout: dict[str, int] = {}  # (buffer -> bytes so far: ``_take``)
+        self._layout: dict[str, int] = {}  # (buffer -> bytes so far: ``take``)
         # (StepKey -> a step's transaction: built at its first use, ``_transaction``; a full heap releases it)
         self._steps = Transactions(release=step_transactions)
         self._metas_s: tuple[int, int] = (0, 0)  # (the S and start the phases' metadata objects were written for)
         self._meta_bytes: dict[tuple[int, int], tuple] = {}  # (S, start) -> the objects' ACT bytes (``_metas``)
-        self._last_s = 1
+        self.last_s = 1
         self.screen: Screen | None = None  # (a screened LM head's host side: ``_logits``)
         self._lm_runs = 0  # (dispatches of logits so far: a ``Screened`` head reads its own buffers)
         self._tr_lm: Transaction | None = None
         self._ahead: AheadStep | None = None  # (the next step, patched while one runs)
         # the host seconds of the last step's one-time work: its transaction's first build and patch tables, a prompt's states
-        # turned into the decode's (``_once``): not a step's time (``models.drafts``' planner)
+        # turned into the decode's (``note_once``): not a step's time (``models.drafts``' planner)
         self.once_s = 0.0
         self._once_t = 0.0  # (the one-time work before the step's ``_run``)
         self._ran_keys: set[StepKey] = set()
@@ -305,7 +306,7 @@ class ModelOverlay:
 
     def tap_x(self, L: int) -> int:
         """ACT offset of the x of layer L's tap (``_tap``; L = -1: the LM head): the residual stream that layer read, as
-        [hidden / 8][slot][8] bf16 for the slots ``_sp`` of its step (a DFlash2 drafter reads it in place)."""
+        [hidden / 8][slot][8] bf16 for the slots ``sp`` of its step (a DFlash2 drafter reads it in place)."""
         rg = self.inp[self._tap(L)][0]
         return rg.off + rg.x0
 
@@ -333,11 +334,12 @@ class ModelOverlay:
         """The x of the layers ``taps``' first phase (``tap_x``) of the last step's first n slots: (n, taps, K) bf16
         bits, copies (a block drafter's injection of a sequence's rows from a dedicated staging region: a model of
         several sequences, whose next step is another's too)."""
-        return np.stack([self.phase_rows(self._tap(L), self._sp(self._last_s, self._input(L)), slice(0, n)) for L in taps], 1)
+        return np.stack([self.phase_rows(self._tap(L), self.sp(self.last_s, self._input(L)), slice(0, n))
+                         for L in taps], 1)
 
     def move_tap_slots(self, L: int, S: int, src: list[int]) -> None:
         """After a step of S slots: layer L's tap of the slots ``src`` moved to its first slots."""
-        for rg, x in zip(self.inp[self._tap(L)], self.phase_bits(self._tap(L), self._sp(S)), strict=True):
+        for rg, x in zip(self.inp[self._tap(L)], self.phase_bits(self._tap(L), self.sp(S)), strict=True):
             x[:, :len(src)] = x[:, src].copy()
             self.dev.flush("ACT", rg.off + rg.x0, x.nbytes)
 
@@ -345,11 +347,15 @@ class ModelOverlay:
     # Layout
     # ------------------------------------------------------------------
 
+    def f32(self, name: str) -> np.ndarray:
+        """A tensor of the file as a flat fp32 copy."""
+        return tensor_f32(self.gguf, name)
+
     def _flags(self, L: int, name: str) -> int:
         """The flags of a phase (``decode.design``'s F_*)."""
         raise NotImplementedError
 
-    def _take(self, buf: str, n: int) -> int:
+    def take(self, buf: str, n: int) -> int:
         """n bytes (64-aligned) at the end of buffer ``buf``'s layout (a key of ``_layout``): their offset."""
         off = self._layout[buf]
         self._layout[buf] = off + rup(n)
@@ -364,7 +370,7 @@ class ModelOverlay:
         for k0, g in mp.group_chunks(r, self.SLOTS):
             K = mp.group_K(r, k0, g)
             n = staged_region_bytes(K, self.SLOTS) if staged else post_region_bytes(K) if post else region_bytes(K, self.SLOTS)
-            regs.append(InputRegion(self._take("ACT", n + extra * K), k0 * r.kc, K, post, staged,
+            regs.append(InputRegion(self.take("ACT", n + extra * K), k0 * r.kc, K, post, staged,
                                     STAGED_X if staged else XB))
         self.inp[phase] = regs
 
@@ -376,7 +382,7 @@ class ModelOverlay:
         """(ACT offset of input element e's k block in a phase's x of a step of S slots (a staged x: of its cell), the
         bytes of x left in its K group from there on, the K group's x bytes of a design's slots: where a sink past it
         starts)."""
-        sp = self._sp(S, phase)
+        sp = self.sp(S, phase)
         for rg in self.inp[phase]:
             if rg.k0 <= e < rg.k0 + rg.K:
                 at = rg.off + rg.x0 + (staged_cell(self.SLOTS) * ((e - rg.k0) // 8) if rg.staged else 2 * sp * (e - rg.k0))
@@ -441,7 +447,7 @@ class ModelOverlay:
         if not 0 <= s < self.sequences:
             raise ValueError(f"sequence {s} of {self.sequences}")
         if s != self.seq:
-            self.seq, self.vring, self._ahead = s, self._vrings[s], None
+            self.seq, self.vring, self._ahead = s, self.vrings[s], None
             if self.dev is not None:  # (before ``load``: its device takes the selection)
                 self.dev.alias = self._alias()
         for f in self.followers:
@@ -497,17 +503,17 @@ class ModelOverlay:
             w = self._meta_bytes[key] = (idx, val)
         return w
 
-    def _sp(self, S: int, phase: tuple[int, str] | None = None) -> int:
+    def sp(self, S: int, phase: tuple[int, str] | None = None) -> int:
         """The slots of an input k block in a step of S slots (``protocol.packed_slots`` in a packed design) of a phase's
         input."""
         return packed_slots(S) if self.op.packed else self.SLOTS
 
     @property
     def a_bds(self) -> int:
-        """The host's BDs on A (an MoE design's 3: BD 3 is the experts', ``moe.route``)."""
-        return getattr(self.op, "BD_COUNT", {}).get("A", txn.QUEUE_DEPTH)
+        """The host's BDs on A (an MoE design's 3: BD 3 is the experts', ``decode.route``)."""
+        return self.op.BD_COUNT.get("A", txn.QUEUE_DEPTH)
 
-    def _weight_run(self, seq: Sequence, phases: list[tuple[int, str]], *, image: TileImage | None = None,
+    def weight_run(self, seq: Sequence, phases: list[tuple[int, str]], *, image: TileImage | None = None,
                     buf: str = "W", blocks: slice = slice(None)) -> None:
         """The A fills of consecutive GEMV phases of a column-major image (default: the model's, in W): per column one
         run of it (their norm-weight data regions and tiles; one per layout block, ``TileImage.runs``; ``blocks``: of
@@ -521,14 +527,14 @@ class ModelOverlay:
         img = image or self.image
         first = phases[0]
         norm = (first[0], first[1] + "_norm")
-        r0 = img.region(*norm) if norm in img._index else img.region(*first)
+        r0 = img.region(*norm) if img.has_region(*norm) else img.region(*first)
         for r, n in img.runs(r0, img.region(*phases[-1]))[blocks]:
             for c in range(COLS):
                 seq.fill("A", c, self.dev.address(buf, r.offset + c * r.col_stride), n)
 
-    def _inputs(self, seq: Sequence, rg: InputRegion, S: int, phase: tuple[int, str] | None = None) -> None:
+    def input_fills(self, seq: Sequence, rg: InputRegion, S: int, phase: tuple[int, str] | None = None) -> None:
         """The X fills of a K group's input (``protocol.input_fill``, a header's ``post_input_fill``) of a phase."""
-        sp = self._sp(S, phase)
+        sp = self.sp(S, phase)
         if rg.staged:  # (the metadata object, then x's objects from the cells)
             assert sp == self.SLOTS and not rg.post, (phase, sp)
             fills = [(rg.off, XB, DIMS_OBJ), (rg.off + XB, *staged_fill(rg.K, self.SLOTS))]
@@ -541,11 +547,11 @@ class ModelOverlay:
             for c in range(COLS):
                 seq.fill("X", c, self.dev.address("ACT", off), nbytes, dims)
 
-    def _values_to(self, seq: Sequence, c: int, phase: tuple[int, str], *, e0: int, n: int, S: int,
+    def values_to(self, seq: Sequence, c: int, phase: tuple[int, str], *, e0: int, n: int, S: int,
                    whole: bool = False) -> None:
         """n output values per slot of column c (objects (j, slot) of C_LEN values) -> the input elements e0 .. e0 + n
         of a phase's plain x ([k block][slot sp][8]). whole: the outputs as x lies (a residual of a design of 8 slots)."""
-        sp = self._sp(S, phase)
+        sp = self.sp(S, phase)
         for rg in self.inp[phase]:
             a, b = max(e0, rg.k0), min(e0 + n, rg.k0 + rg.K)
             if whole:
@@ -585,13 +591,13 @@ class ModelOverlay:
         m = per // 64 * 64
         assert m, (per, R)
         self.lm_ranges = [(t, min(m, region.n_rt - t)) for t in range(0, region.n_rt, m)]
-        self.lm_meta = self._take("ACT", len(self.lm_ranges) * len(self.inp[(-1, "lm")]) * XB)
+        self.lm_meta = self.take("ACT", len(self.lm_ranges) * len(self.inp[(-1, "lm")]) * XB)
 
     def _lm_meta_writes(self, S: int) -> list[tuple[int, np.ndarray]]:
         """(16 slots) The LM head's ranges' metadata objects for S slots (``_lm_ranges``): (ACT offset, bytes) each."""
         if len(self.lm_ranges) < 2:
             return []
-        region, sp, out = self._lm_region(), self._sp(S, (-1, "lm")), []
+        region, sp, out = self._lm_region(), self.sp(S, (-1, "lm")), []
         for j, (t0, m) in enumerate(self.lm_ranges):
             for g, gr in enumerate(mp.groups(mp.row_range(region, t0, m), self._flags(-1, "lm"), S, slots=self.SLOTS)):
                 gr.meta[M_SP] = sp
@@ -618,7 +624,7 @@ class ModelOverlay:
         (``_group_fills``: its weights from NORM offset ``norm``, its tiles in ``buf``), its metadata object and the head's
         input x; per range the logits of its rows into LOGITS."""
         dev, region = self.dev, self._lm_region()
-        regs, sp = self.inp[(-1, "lm")], self._sp(S, (-1, "lm"))
+        regs, sp = self.inp[(-1, "lm")], self.sp(S, (-1, "lm"))
         for j, (t0, m) in enumerate(self.lm_ranges):
             sub = mp.row_range(region, t0, m)
             for gi, (rg, gr) in enumerate(zip(regs, mp.groups(sub, self._flags(-1, "lm"), 1, slots=self.SLOTS), strict=True)):
@@ -697,7 +703,7 @@ class ModelOverlay:
     def _ring_state(self, seq: int | None = None) -> tuple:
         """What ``_set_position`` reads besides the position (a step patched ahead runs only if it is unchanged: a
         prefill, a reset or a rewind in between patch it again), of sequence ``seq`` (None: the selected one)."""
-        vring = self.vring if seq is None else self._vrings[seq]
+        vring = self.vring if seq is None else self.vrings[seq]
         return (frozenset(vring.from_prefill),
                 tuple(sorted((L, tuple(sorted(d.items()))) for L, d in vring.slots.items())))
 
@@ -771,7 +777,7 @@ class ModelOverlay:
         self._ahead = AheadStep(key, p, self._ring_state(), st, 0)
 
     @staticmethod
-    def _bd_words(words: np.ndarray, at: np.ndarray, address: np.ndarray, nbytes: np.ndarray) -> None:
+    def bd_words(words: np.ndarray, at: np.ndarray, address: np.ndarray, nbytes: np.ndarray) -> None:
         """``txn.bd_words`` of many BDs at once: length in words, address low, high at words[at ..] (the word's packet
         bits stay: a fill on a packet-switched stream keeps its header)."""
         assert np.all(nbytes > 0) and np.all(nbytes % 4 == 0)
@@ -808,14 +814,14 @@ class ModelOverlay:
     def _write_phase_input(self, phase: tuple[int, str], x: np.ndarray, S: int) -> None:
         """A phase's plain input x (S, K) fp32 -> each K group's region its k range (a design of 16 slots: the first
         layer's input phase in groups of 2048)."""
-        sp = self._sp(S, phase)
+        sp = self.sp(S, phase)
         for rg in self.inp[phase]:
             self._write_input(rg, interleave(x[:, rg.k0:rg.k0 + rg.K], sp).view(np.uint8).reshape(-1))
 
     def _read_input(self, rg: InputRegion, slot: int, n: int) -> np.ndarray:
         """The first n input elements of a plain input's region in the last step, of a slot ([k block][slot sp][8] bf16:
         ``protocol.interleave``): bf16 values as fp32."""
-        sp, off = self._sp(self._last_s), rg.off + rg.x0
+        sp, off = self.sp(self.last_s), rg.off + rg.x0
         self.dev.fetch("ACT", off, 2 * sp * n)
         v = self.dev.view("ACT")[off:off + 2 * sp * n].view(np.uint16).reshape(-1, sp, 8)[:, slot]
         return np.ascontiguousarray(v.reshape(-1)).view(bfloat16).astype(np.float32)
@@ -837,7 +843,7 @@ class ModelOverlay:
         head's table rows left out)."""
         self.dev.fetch("LOGITS", 0, 2 * S * self.vocab)
         x = self.dev.view("LOGITS")[:2 * S * self.vocab].view(bfloat16).reshape(S, self.vocab)
-        if (order := getattr(self.image, "order", None)) is not None:
+        if (order := self.image.order) is not None:
             if self._lm_order is None:
                 self._lm_order = LogitsOrder(order, self.SLOTS)
             return self._lm_order(x.view(np.uint16)).view(bfloat16)
@@ -845,7 +851,7 @@ class ModelOverlay:
 
     def _lm_x(self, S: int) -> np.ndarray:
         """The residuals (S, hidden) the LM head read in the last dispatch of S slots (bf16 values, fp32; a copy)."""
-        x = self.phase_rows((-1, "lm"), self._sp(S, (-1, "lm")), slice(0, S))[:, :self.H]
+        x = self.phase_rows((-1, "lm"), self.sp(S, (-1, "lm")), slice(0, S))[:, :self.H]
         return np.ascontiguousarray(x).view(bfloat16).astype(np.float32)
 
     def _clear_pads(self, sp: int) -> None:
@@ -864,19 +870,21 @@ class ModelOverlay:
                 a, b = off + XB + 2 * sp * lo, off + XB + 2 * sp * K
                 act[a:b] = 0
                 self.dev.flush("ACT", a, b - a)
-        self._dirty = (self._dirty - {sp}) | {self._sp(s) for s in range(1, self.SLOTS + 1) if self._sp(s) < sp}
+        self._dirty = (self._dirty - {sp}) | {self.sp(s) for s in range(1, self.SLOTS + 1) if self.sp(s) < sp}
 
-    def _once(self, t0: float) -> None:
+    def note_once(self, t0: float) -> None:
         """One-time work of the next step since ``t0`` (``time.perf_counter``): left out of its time (``once_s``)."""
         self._once_t += time.perf_counter() - t0
 
     def _run(self, S: int, position: int | tuple[Part, ...], logits: bool, *,
-             meanwhile: Callable[[], None] | None = None) -> np.ndarray | None:
+             meanwhile: Callable[[], None] | None = None, again: Callable[[], None] | None = None) -> np.ndarray | None:
         """Dispatch the step of S slots at ``position`` (its inputs written; several sequences' slots: its parts, the
         slots in their order): its transaction (built at its first use), patched (or patched ahead, while the previous
         step ran: ``AHEAD``); then, while it runs, the next step's (S slots at position + S, each part's after its
         own, the same logits: a decode's next step) into the other buffer, and ``meanwhile`` (host work: a drafter's
-        dispatch patches its model's next step, ``patch_ahead``); the logits (``_logits``) or None."""
+        dispatch patches its model's next step, ``patch_ahead``); the logits (``_logits``) or None. On an expert pool a
+        step may run again (``mailbox``): from what it reads as it was before the run, ``again``'s part (the model's
+        inputs and state) and the position's words, some of which a run rewrites in place (QSA's gather)."""
         parts = tuple(position) if isinstance(position, (tuple, list)) else None
         if parts is not None:
             if not self.SEQ:
@@ -899,7 +907,7 @@ class ModelOverlay:
                 return self._set_position(st, at, ahead=True) if ahead else self._set_position(st, at)
             return self._set_parts(st, at, ahead=ahead)
 
-        self._clear_pads(self._sp(S))
+        self._clear_pads(self.sp(S))
         key = self._key(S, logits, subs(position))
         before, t = self._once_t, time.perf_counter()
         b = 0  # (the buffer of the step that runs)
@@ -914,7 +922,15 @@ class ModelOverlay:
         self._once_t = 0.0
         self._ran_keys.add(key)
         self.ready()
-        self.dev.submit(st.tr)
+        if self.mailbox is None:
+            self.dev.submit(st.tr)
+        else:  # (returns once the last experts are in their slots)
+            def rerun() -> None:
+                if again is not None:
+                    again()
+                patch(st, position)
+
+            self.mailbox.run(st.tr, rerun)
         try:
             if parts is None:
                 self._ran(position, S)
@@ -935,7 +951,7 @@ class ModelOverlay:
                 meanwhile()
         finally:
             self.dev.wait()
-        self._last_s = S
+        self.last_s = S
         return self._logits(S) if logits else None
 
     def _lm_phase(self, seq: Sequence) -> None:
@@ -954,7 +970,7 @@ class ModelOverlay:
             self._lm_phase(seq)
             seq.sync(fills=True)
             self._tr_lm = Transaction(self.dev, seq.words())
-        self._clear_pads(self._sp(1))
+        self._clear_pads(self.sp(1))
         self._write_phase_input((-1, "lm"), np.asarray(x, np.float32).reshape(1, -1), 1)
         self.ready()
         self.dev.dispatch(self._tr_lm)
@@ -1005,7 +1021,7 @@ class ModelOverlay:
         lo, hi = max(position - self.SLOTS, 0), min(position + 1, self.max_positions)
         rings = np.empty((n,), np.uint8)
         rings[:] = self.dev.view("KV")[o:o + n]
-        return Snapshot(rings, self.vring.copy(), self._last_s, (lo, hi, self.read_records(lo, hi)))
+        return Snapshot(rings, self.vring.copy(), self.last_s, (lo, hi, self.read_records(lo, hi)))
 
     def restore(self, snapshot: Snapshot) -> None:
         """Back to a ``snapshot`` (the caches hold the records of the positions before it)."""
@@ -1015,4 +1031,4 @@ class ModelOverlay:
         lo, hi, records = snapshot.open
         self.write_records(records, lo, hi)
         self.vring.assign(snapshot.vring)
-        self._last_s, self._ahead = snapshot.last_s, None
+        self.last_s, self._ahead = snapshot.last_s, None

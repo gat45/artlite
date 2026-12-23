@@ -46,11 +46,11 @@ from ..lfm3a import npu as a_npu
 from ..lfm3a import speech as a_speech
 from ..lfm3vl import host as vl_host
 from ..lfm3vl import npu as vl_npu
-from ..model import QWEN_MARKERS, Capabilities, Model, check_tower
+from ..model import QWEN_MARKERS, Capabilities, Model, check_tower, message_parts
 from ..overlay_model import OverlayModel
 from ..readouts import READOUT_VOCAB, readout_model
 from ..sampling import Mask, Sampling
-from ..sequence import Sequence, embedding_rows, splice_media
+from ..sequence import Sequence, splice_media
 from ..templating import TEMPLATE_KEY, file_template, render_template
 from ..tokenizer import BpeTokenizer, chat_prompt
 from .image import LfmImage
@@ -95,17 +95,6 @@ class NpuLfm(OverlayModel):
         self.position = 0
         self._open_lanes()
 
-    @property
-    def capacity(self) -> int:
-        return self.overlay.max_positions
-
-    def describe(self) -> str:
-        ov = self.overlay
-        kv = f"{ov.sizes['KV'] / 1e6:.0f} MB of KV cache"
-        return (f"{ov.image.streamed_bytes() / 1e9:.2f} GB of weights, "
-                f"{kv if ov.sequences == 1 else f'{ov.sequences} sequences of {kv} each'} "
-                f"({self.capacity} positions, K {'hi + lo' if ov.kp == 2 else 'single'})")
-
     @alone
     def reset(self) -> None:
         """Forget the cached positions (the conv histories zero)."""
@@ -135,17 +124,6 @@ class NpuLfm(OverlayModel):
         eps = np.float32(self.cfg.rms_norm_eps)
         u = r + v / np.sqrt(ss / np.float32(self.cfg.hidden_size) + eps) * self._w_post
         return self._normed(u[None])[0]
-
-    def _step_inputs(self, tokens: list[int] | Sequence) -> tuple:
-        return (embedding_rows(self.gguf, tokens, self.cfg.hidden_size),)
-
-    def _chunk_inputs(self, tokens: list[int] | Sequence, *, first: bool) -> tuple:
-        return (embedding_rows(self.gguf, tokens, self.cfg.hidden_size),)
-
-    def _chunk_logits(self, token: int, n: int) -> np.ndarray:
-        """(the LM head alone on the chunk's last output row)"""
-        x = self.prefill.hidden(n - 1)
-        return self._dispatch(lambda: self.overlay.logits_of(x))
 
 
 class Lfm(Model):
@@ -227,11 +205,7 @@ class Lfm(Model):
         female or male, ``language`` a code of the template's or a name): 24 kHz float32 samples in chunks as
         they come (every ``speech.CHUNK`` frames of 80 ms), until the end of audio or ``max_frames``; ``seed``: the speech
         codes' sampling (None: random). The loaded model's positions are the prompt's and the frames'."""
-        if self.audio is None or self.audio.gen is None:
-            raise ValueError(f"{self.name}: speech output needs LFM3-Audio's mmproj (its speech generator)")
-        if self._npu is None:
-            raise ValueError(f"{self.name}: load the model first")
-        npu = self._npu
+        npu = self.npu_model()
         ids = self.encode(a_speech.tts_prompt(self.gguf, text, language=language, voice=voice))
         if stats is not None:
             stats.prompt = len(ids)
@@ -331,11 +305,8 @@ class Lfm(Model):
         from ..lfm3a import live
         return live.Stream(self.audio.encoder, ran=self.vision_ran)
 
-    def chat(self, messages: list[dict[str, object]], *, think: bool = False,
-             tools: list[dict[str, object]] | None = None, preserve: bool = False,
-             variables: dict[str, object] | None = None) -> list[int] | Sequence:
-        text = self.chat_text(messages, think=think, tools=tools, preserve=preserve, variables=variables)
-        parts = [p for m in messages if isinstance(m.get("content"), list) for p in m["content"] if isinstance(p, dict)]
+    def chat_ids(self, text: str, messages: list[dict[str, object]]) -> list[int] | Sequence:
+        parts = message_parts(messages)
         images = [p["image"] for p in parts if p.get("type") == "image"]
         clips = [part_audio(p) for p in parts if p.get("type") in AUDIO_PARTS]
         videos = [p["video"] for p in parts if p.get("type") == "video"]

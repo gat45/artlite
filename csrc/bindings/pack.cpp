@@ -2,6 +2,7 @@
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
 
 #include <cstddef>
@@ -9,14 +10,16 @@
 #include <format>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "artlite/awq_rows.h"
-#include "artlite/paro_rounds.h"
 #include "artlite/error.h"
+#include "artlite/lora.h"
 #include "artlite/memory.h"
 #include "artlite/panels.h"
+#include "artlite/paro_rounds.h"
 #include "artlite/slot_pack.h"
 #include "artlite/tile_pack.h"
 #include "bindings/bindings.h"
@@ -148,18 +151,45 @@ void bind_pack(nb::module_& m) {
       "[x | x - bfp16(x)] (2 C channels); only the T tokens' blocks are written (artlite::dit_panels).");
 
   m.def(
+      "lora_merge",
+      [](Array<uint16_t, 2> out, Array<const uint16_t, 2> w,
+         const std::vector<std::tuple<Array<const float, 2>, Array<const float, 2>, float>>& pairs, uint32_t seed,
+         unsigned threads, std::optional<Array<const float, 2>> dense) {
+        const size_t R = w.shape(0), C = w.shape(1);
+        if (out.shape(0) != R || out.shape(1) != C)
+          throw artlite::Error(std::format("lora_merge: {} x {} weights into {} x {}", R, C, out.shape(0), out.shape(1)));
+        std::vector<artlite::LoraPair> ps;
+        for (const auto& [up, down, scale] : pairs) {
+          if (up.shape(0) != R || down.shape(1) != C || up.shape(1) != down.shape(0))
+            throw artlite::Error(std::format("lora_merge: a pair of up {} x {} and down {} x {} for {} x {} weights",
+                                             up.shape(0), up.shape(1), down.shape(0), down.shape(1), R, C));
+          ps.push_back({up.data(), down.data(), int64_t(up.shape(1)), scale});
+        }
+        if (dense && (dense->shape(0) != R || dense->shape(1) != C))
+          throw artlite::Error(std::format("lora_merge: a dense change of {} x {} for {} x {} weights", dense->shape(0),
+                                           dense->shape(1), R, C));
+        nb::gil_scoped_release release_gil;
+        artlite::lora_merge(out.data(), w.data(), int64_t(R), int64_t(C), ps, seed, threads,
+                            dense ? dense->data() : nullptr);
+      },
+      "out"_a.noconvert(), "w"_a.noconvert(), "pairs"_a, "seed"_a, "threads"_a = 0,
+      "dense"_a.none() = nb::none(),
+      "The bf16 weights w (R, C) (uint16 words; C a multiple of 16) with LoRAs' pairs (up (R, rank), down (rank, C) fp32, "
+      "scale) and a dense change (R, C) fp32 merged for bfp16 weights into out (R, C): w's own bfp16 values plus the "
+      "change rounded at random to their grid, exact in the packers' blocks (artlite::lora_merge).");
+
+  m.def(
       "row_panels",
-      [](Array<const float, 2> x, Array<uint8_t> out, bool bf16) {
+      [](Array<const float, 2> x, Array<uint8_t> out) {
         const size_t T = x.shape(0), C = x.shape(1);
         if (C % 16 || (T + 7) / 8 * (C / 8 * 72) > out.shape(0) || T >= (size_t(1) << 31) / 16)
           throw artlite::Error(std::format("row_panels: {} x {} rows into {} bytes", T, C, out.shape(0)));
         nb::gil_scoped_release release_gil;
-        artlite::row_panels({x.data(), int64_t(T), int64_t(C), false, bf16}, out.data());
+        artlite::row_panels({x.data(), int64_t(T), int64_t(C), false, false}, out.data());
       },
-      "x"_a, "out"_a.noconvert(), "bf16"_a = false,
-      "The prefill GEMMs' A panels (artlite.operators.bfp16.to_panels: bit for bit) of x (T, C) fp32 (C a multiple of "
-      "16; bf16: its values rounded to bf16 first) into out (bytes: [T / 8][C / 8][8][9 B]); only the T tokens' blocks "
-      "are written (artlite::row_panels).");
+      "x"_a, "out"_a.noconvert(),
+      "The prefill GEMMs' A panels (the tests' to_panels: bit for bit) of x (T, C) fp32 (C a multiple of 16) into out "
+      "(bytes: [T / 8][C / 8][8][9 B]); only the T tokens' blocks are written (artlite::row_panels).");
 
   m.def(
       "awq_rows",

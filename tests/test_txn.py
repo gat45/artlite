@@ -14,7 +14,7 @@ from artlite.overlay import OverlayDevice, Sequence
 from artlite.txn import HardwareLimitError
 
 OP = types.SimpleNamespace(ENDPOINTS={"A": (txn.MM2S, 0), "X": (txn.MM2S, 1), "C": (txn.S2MM, 0)},
-                           BD_BASE={"A": 0, "X": 4, "C": 8})
+                           BD_BASE={"A": 0, "X": 4, "C": 8}, BD_COUNT={}, PACKET={})
 
 
 def test_field_limits() -> None:
@@ -88,9 +88,9 @@ def test_verify_array_tasks() -> None:
     seq = Sequence(OP, inputs=("X",))
     for i in range(4):
         seq.fill("A", 0, 0x8000_0000 + 4096 * i, 4096)
-    seq.device_task("A", 0)
+    seq.device_task(0)
     seq.drain("C", 0, 0xA000_0000, 512)
-    seq.device_done("A", 0)
+    seq.device_done(0)
     seq.fill("A", 0, 0x8000_0000, 4096)
     seq.sync(fills=True)
     txn.verify(seq.words(), queues=False)
@@ -223,23 +223,6 @@ def test_decode() -> None:
             txn.op_offsets(np.array(bad, np.uint32))
 
 
-def test_parts() -> None:
-    """A transaction cut into parts (``Txn.cut``): each part with its own header (``parts``), on a line of its own;
-    ``op_words`` and ``decode`` read the parts' operations in turn (a single walk would read a header as an
-    operation)."""
-    t = txn.Txn()
-    t.write32(0x100, 7)
-    t.write32(0x104, 8)
-    t.cut()
-    t.write32(0x108, 9)
-    words = t.words()
-    ps = txn.parts(words)
-    assert len(ps) == 2 and ps[1][0] % txn.PART_ALIGN == 0 and [int(words[at + 2]) for at, _ in ps] == [2, 1]
-    assert [(op, int(words[p + 4])) for p, op in txn.op_words(words)] == [(txn.OP_WRITE, v) for v in (7, 8, 9)]
-    assert [f["value"] for _, f in txn.decode(words)] == [7, 8, 9]
-    assert txn.op_words(t.words()[:ps[0][1]]) == txn.op_words(words)[:2]  # (the first part alone: its header's)
-
-
 def test_hang_notes() -> None:
     """A DispatchError note names the operations around the reported one and the last sync; the firmware's sentinel,
     an index past the end, and a transaction that does not decode give plain notes; the note never raises."""
@@ -268,9 +251,8 @@ def _fake_device(monkeypatch: pytest.MonkeyPatch, kernel: object, *, prologue: b
     monkeypatch.setattr(overlay, "npu_turn", nullcontext)
     monkeypatch.setattr(_native, "turn_foreign", lambda: 0, raising=False)
     dev = object.__new__(OverlayDevice)
-    dev._prog = types.SimpleNamespace(_kernel=lambda: kernel)
+    dev._prog = types.SimpleNamespace(kernel=lambda: kernel, overlay_stale=False)  # (its hardware context's)
     dev.buffers, dev._turns, dev._submitted = {}, 0, None
-    dev._shared = {"stale": False}  # (its hardware context's)
     dev._prologue = types.SimpleNamespace(buffer=None, words=_transaction_words(3)) if prologue else None
     dev.stale = prologue
     dev._last = portable.uptime()  # (a dispatch just ended: the NPU is awake, the prologue runs when stale)

@@ -18,7 +18,7 @@ query head h reads KV head h mod 8 (``ops.Attention`` kv_heads: each KV head's s
 
 A layer on nb bands (``layer``), two passes over the bands (its operator needs every band's keys / neighbours first):
 - conv: per band LN1, in_proj as C (bf16 C tiles, spilled per band) and the gated product g = B x (``ops.Gemm(
-  out="prod")`` of the [B | x] rows), drained to DDR as [window][class][1280] (``windows``' conv input); then per band
+  out="prod")`` of the [B | x] rows), drained to DDR as [window][class][1280] (``conv``'s input); then per band
   4 depthwise conv ops (``ops.DwConv``: step k a block of 80 channels per core row; their staging double-buffered:
   step k + 1's fills with step k's op; the strips one window row up / down by per-size shim addresses), y = C conv(g)
   as panels, out_proj + x, the feed-forward.
@@ -38,7 +38,8 @@ embeddings 0.0005: ``tests/lfm3vl``).
 """
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -70,6 +71,8 @@ from artlite.vision.vit import (
 )
 from artlite.vision.weights import Wt, cat, computed, eye, f32, take, values
 from artlite.vision.windows import KP, ONE, PIX
+
+from .conv import conv_ddr_bytes, conv_shift, conv_strip, conv_window, dw_masks, windows_of
 
 H, C, HD, HP, HEADS, KVH, FFN = 1024, 1280, 64, 80, 16, 8, 2560
 EPS = 1e-5
@@ -178,14 +181,6 @@ class Net:
     def keys(self, nb: int) -> Keys:
         return Keys(self.nm.attn(nb), joint=True, dense=True, kv_heads=KVH)
 
-    def rope(self, bd: Builder, lv: TokenLevel, band: int) -> Tensor:
-        """Band b's cos | sin tile (``windows.rope_table``) in the memtile."""
-        t = alloc(bd, lv, HP)
-        rt = lv.ct(HP)
-        bd.ddr(f"{self.nm.p}.rope.{band}", COLS * rt)
-        bd.op(bd.load(f"{self.nm.p}.rope.{band}", t.addr, rt), {})
-        return t
-
     def patch(self, bd: Builder, nb: int, pair: bool = False) -> None:
         """Per band the patch GEMM of the host's integer panels (<p>.pix.b; ``pair``: a video pair's, <p>.pixp.b), RMSNorm
         into panels, the identity GEMM back to C tiles: the residual's bands before layer 0 and their records."""
@@ -254,7 +249,7 @@ class Net:
             bd.written(gname)
             bd.defer({col: ColOps(drains=[MemTask([{"addr": g + 640 * p, "nwords": 5120,
                                                    "dims": [(4, 1), (5, 32), (32, 1440), (0, 4)], "iteration": (320, 4)}],
-                                                 repeat=4, ddr=(ga + W.conv_window(int(W.windows_of(nb, b, col, p)[0])),
+                                                 repeat=4, ddr=(ga + conv_window(int(windows_of(nb, b, col, p)[0])),
                                                                 20480, (640, 8, 2560, 1), (640, 4)))
                                          for p in range(2)]) for col in range(COLS)}, release=[(g, gbytes)])
             free(bd, n)
@@ -273,7 +268,7 @@ class Net:
             def fills(k: int, b: int = b, ca: int = ca, ma: int = ma, ops: list[DwConv] = ops) -> dict[int, ColOps]:
                 op, cols = ops[k], {}
                 for col in range(COLS):
-                    fl = [op.strip_fill(p, part, ga + W.conv_strip(nb, b, col, p, part, k), None if part == "mid" else part)
+                    fl = [op.strip_fill(p, part, ga + conv_strip(nb, b, col, p, part, k), None if part == "mid" else part)
                           for p in range(2) for part in ("mid", "up", "down")]
                     fl.append(MemTask([op.c_fill()], ddr=op.c_ddr(ca + col * 16 * L.ct_bytes(64), k)))
                     fl.append(MemTask([op.mask_fill()], ddr=(ma + col * DwConv.MASK_BYTES, DwConv.MASK_BYTES, None)))
@@ -302,7 +297,7 @@ class Net:
             n = alloc(bd, lv, C, "pn")
             rms(bd, xb, n, w["ln1"], name=name + ".ln1", rec=rec)
             free(bd, xb)
-            rt = self.rope(bd, lv, b)
+            rt = W.rope_tile(bd, self.nm, lv, HP, b)
             kt, vt = alloc(bd, lv, KVH * HP, "pn"), alloc(bd, lv, KVH * HP, "pn")
             bd.gemm(Gemm(m=64, ntile=1, K=H, N=KVH * HP, x=n.addr, y=kt.addr, out="rope", res=rt.addr, qkn=w["kn"], qkn_n=HD,
                          qkn_eps=EPS, x_np=n.np, y_np=kt.np), w["k"], None, name=name + ".k")
@@ -320,7 +315,7 @@ class Net:
             n = alloc(bd, lv, C, "pn")
             rms(bd, xb, n, w["ln1"], name=name + ".ln1", rec=rec)
             qt = alloc(bd, lv, C, "pn")
-            rt = self.rope(bd, lv, b)
+            rt = W.rope_tile(bd, self.nm, lv, HP, b)
             bd.gemm(Gemm(m=64, ntile=1, K=H, N=C, x=n.addr, y=qt.addr, out="rope", res=rt.addr, qkn=w["qn"], qkn_n=HD,
                          qkn_eps=EPS, x_np=n.np, y_np=qt.np), w["q"], None, name=name + ".q")
             free(bd, n)
@@ -341,7 +336,7 @@ class Encoder(W.WindowEncoder):
         """w: ``weights``; max_bands: the largest level; state: a restored device's, store: where the later programs are
         kept (``WindowEncoder``)."""
         self.kinds = w["kinds"]
-        self.gmax = W.conv_ddr_bytes(max_bands)
+        self.gmax = conv_ddr_bytes(max_bands)
         npu.alloc(f"{name}.g", self.gmax)  # (the conv input of the largest level, before any program)
         kvb = kv_bytes(level(max_bands), Keys("", joint=True, dense=True, kv_heads=KVH))
         self.net = Net(w, W.Names(name), 0)
@@ -393,7 +388,7 @@ class Encoder(W.WindowEncoder):
         rope = W.rope_table(ph, pw, HD, THETA, HP)
         out = {nm.attn(nb): att} | W.band_rows(lay, np.concatenate([rope] * (1 + lay.two)), f"{nm.p}.rope")
         for b in range(nb):
-            out[f"{nm.p}.cm.{b}"] = W.dw_masks(lay.gh, lay.gw, nb, b, lay.two).view(np.uint8).reshape(-1)
+            out[f"{nm.p}.cm.{b}"] = dw_masks(lay.gh, lay.gw, nb, b, lay.two).view(np.uint8).reshape(-1)
         return out
 
     def _keys(self, lay: W.Layout) -> Keys:
@@ -407,5 +402,34 @@ class Encoder(W.WindowEncoder):
         one, two = W.Layout(gh, gw), W.Layout(gh, gw, True)
         return two.nb < 2 * one.nb and two.nb <= self.max_bands and self._keys(two).attention(level(two.nb)).ng <= 32
 
+    def stream(self, items: Iterable[tuple[np.ndarray, bool]]) -> Iterator[np.ndarray]:
+        """``__call__`` of each (px, two) of ``items`` in turn (a generator's too: a video's pairs as its frames are
+        decoded), on a thread while the NPU runs one: the next one's inputs taken and computed, the last one's outputs
+        read into embeddings."""
+        def prep(it: Iterator[tuple[np.ndarray, bool]]) -> tuple | None:
+            x = next(it, None)
+            if x is None:
+                return None
+            px, two = x
+            lay = self.layout(px, two)
+            return px.ndim == 4 + two, lay, self.inputs(lay, px)
+        it = iter(items)
+        done = None
+        with ThreadPoolExecutor(1) as pool:
+            job = pool.submit(prep, it)
+            while (got := job.result()) is not None:
+                pair, lay, inputs = got
+                job = pool.submit(prep, it)
+                plan = self.schedule(lay.nb, pair)
+                for n, data in inputs.items():
+                    self.npu.write(n, data)
+                for i, at in plan:
+                    self.npu.run(self._transaction(lay.nb, i, at, lay, pair))
+                if done is not None:
+                    yield done.result()
+                done = pool.submit(self._merge, lay, self._outputs(lay))
+            if done is not None:
+                yield done.result()
+
     def shift(self, tag: object, lay: W.Layout) -> int:
-        return W.conv_shift(str(tag), lay.gw)
+        return conv_shift(str(tag), lay.gw)

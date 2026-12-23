@@ -1,12 +1,20 @@
 # Inkling 2 on the NPU
 
-Thinking Machines' Inkling 2 Mini (GGUF `inkling2_loop`, or unsloth's looped `inkling2`): 26B parameters in 24 layers,
-a mixture of 128 experts of which 8 run per token, the middle 12 layers run 3 times (48 layer visits a token), each layer
+Thinking Machines' Inkling 2 Mini (GGUF `inkling2_loop`, or unsloth's looped `inkling2`): 26B parameters in 24 layers, a
+mixture of 128 experts of which 8 run per token, the middle 12 layers run 3 times (48 layer visits a token), each layer
 mixing the earlier blocks' states (depth mixes) and, past the loop's first pass, its passes' outputs through learned
 controllers. Attention: 40 of the 48 visits a sliding window of 1024 keys, the others full, K and V through short
-convolutions, a relative-position bias, learned sinks. The architecture, the tokenizer and the chat template come from
-the file's metadata. Running it: [artlite-cli](../cli.md), [artlite-server](../server.md); default sampling: the
-file's (temperature 1, all tokens).
+convolutions, a relative-position bias, learned sinks. Running it: [artlite-cli](../cli.md),
+[artlite-server](../server.md); default sampling: the file's (temperature 1, all tokens).
+
+## Speed
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/charts/inkling-2-mini-dark.svg">
+  <img alt="Inkling 2 Mini: decode and prefill speed in tokens/s after a 1k- and a 32k-token prompt, a bar per file" src="../images/charts/inkling-2-mini.svg">
+</picture>
+
+How it is measured: [Benchmark methodology](../methodology.md).
 
 ## Model files
 
@@ -160,4 +168,4 @@ Accuracy against llama.cpp's CPU runs of the same file:
 | a prompt through the prefill (1024, 2560 essay tokens), then 64 teacher-forced steps | KL 0.0017, 0.0025 (llama.cpp's own prompt graph against its decode: 0.0015), argmax the same on every clear token |
 | greedy text, 128 tokens after a chat, code, math, a long instruction, an essay (prompts through the prefill) | 630 of 640 tokens llama.cpp's top one, the 10 others within 1 logit of it |
 
-Design: the module docstrings of `src/models/inkling2/`, `src/artlite/decode/attn.py` and `src/artlite/moe/`.
+Design: the module docstrings of `src/models/inkling2/`, `src/artlite/decode/{attn,route}.py` and `src/artlite/moe/`.

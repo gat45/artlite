@@ -1,5 +1,5 @@
-"""The model server's settings: the command line's (``Options``) and what the API reports of the model file
-(``ModelInfo``)."""
+"""The model server's settings: the command line's (``Options``; an image model's server: ``ImageOptions``) and what
+the API reports of the model file (``ModelInfo``)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
+from ..benchmark import file_info, file_type_name
 from ..readouts import Readouts
 from ..structured import Constraint
 from . import cli_options, decisions
@@ -71,6 +72,19 @@ class Options:
                    sse_ping_interval=args.sse_ping_interval, slots=args.slots,
                    cors_origins=cli_options.parse_cors(args.cors_origins), build_info=cli_options.build_info())
 
+
+@dataclass(frozen=True)
+class ImageOptions:
+    """An image model's server's settings (the command line, ``main``)."""
+
+    alias: str  # the model's id in the API
+    path: str  # the diffusers directory
+    api_keys: frozenset[str] = frozenset()  # none: no key needed
+    cors_origins: list[str] = field(default_factory=lambda: ["*"])
+    seed: int = -1  # a request's default seed (-1: random)
+    build_info: str = "Artlite"
+
+
 @dataclass(frozen=True)
 class ModelInfo:
     """What the API reports of the model file (its GGUF header; ``chat_template``: the server's in place of the
@@ -98,8 +112,6 @@ class ModelInfo:
     @classmethod
     def from_gguf(cls, path: str) -> ModelInfo:
         from artlite.hf_model import open_weights
-
-        from ..bench import file_info, file_type_name
 
         g = open_weights(path)
         meta, arch = g.meta, str(g.arch)
