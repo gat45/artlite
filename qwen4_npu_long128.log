@@ -1,0 +1,4 @@
+Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-Q8PLE-00001-of-00002.gguf (Qwen4): 38 prompt tokens; loaded in 47.0 s: 11.46 GB of weights (128 of 256 experts a layer), 51 MB of KV cache (4096 positions), 126 MB of GDN states, drafter Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-Q8PLE-00001-of-00002.gguf; 15.5 GB of RAM, 15.9 at most
+Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, Neptune
+
+prompt: 38 tokens in 5.20 s (7.3 tokens/s); generation: 18 tokens in 2.26 s (7.95 tokens/s): 7 dispatches of 262.6 ms, 7.7 ms of host inputs each; 16 draft tokens (22.91 ms each), 10 accepted; experts in 128 slots of 256 (direct reads): decode 87.3% of 4869 uses resident, 620 packed in 1.08 s; prefill 0 staged and 3301 into slots in 4.79 s, waited for 4.72 s; the MTP block's experts in 128 slots of 256: decode 68.1% of 204 uses resident, 65 packed in 0.26 s

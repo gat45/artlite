@@ -1,0 +1,181 @@
+
+************* Preparing the environment for Debugger Extensions Gallery repositories **************
+   ExtensionRepository : Implicit
+   UseExperimentalFeatureForNugetShare : true
+   AllowNugetExeUpdate : true
+   NonInteractiveNuget : true
+   AllowNugetMSCredentialProviderInstall : true
+   AllowParallelInitializationOfLocalRepositories : true
+
+   EnableRedirectToV8JsProvider : false
+
+   -- Configuring repositories
+      ----> Repository : LocalInstalled, Enabled: true
+      ----> Repository : UserExtensions, Enabled: true
+
+>>>>>>>>>>>>> Preparing the environment for Debugger Extensions Gallery repositories completed, duration 0.000 seconds
+
+************* Waiting for Debugger Extensions Gallery to Initialize **************
+
+>>>>>>>>>>>>> Waiting for Debugger Extensions Gallery to Initialize completed, duration 0.016 seconds
+   ----> Repository : UserExtensions, Enabled: true, Packages count: 0
+   ----> Repository : LocalInstalled, Enabled: true, Packages count: 29
+
+Microsoft (R) Windows Debugger Version 10.0.26100.6584 AMD64
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+CommandLine: .venv/Scripts/python.exe devtest.py C:\Users\videl\.cache\artlite\tc-72030eeaa39a\rtc_a9d3ea4daa583905
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+Deferred                                       srv*
+Symbol search path is: srv*
+Executable search path is: 
+
++------------------------------------------------------------------------+
+| This target supports Hardware-enforced Stack Protection. A HW based    |
+| "Shadow Stack" may be available to assist in debugging and analysis.   |
+| See aka.ms/userhsp for more info.                                      |
+|                                                                        |
+| dps @ssp                                                               |
+|                                                                        |
++------------------------------------------------------------------------+
+
+ModLoad: 00007ff7`f9ca0000 00007ff7`f9cb2000   image00007ff7`f9ca0000
+ModLoad: 00007ffe`f4810000 00007ffe`f4a7c000   ntdll.dll
+ModLoad: 00007ffe`f30d0000 00007ffe`f319b000   C:\WINDOWS\System32\KERNEL32.DLL
+ModLoad: 00007ffe`f1eb0000 00007ffe`f22b7000   C:\WINDOWS\System32\KERNELBASE.dll
+ModLoad: 00007ffe`f44e0000 00007ffe`f46bf000   C:\WINDOWS\System32\user32.dll
+ModLoad: 00007ffe`f1df0000 00007ffe`f1e17000   C:\WINDOWS\System32\win32u.dll
+ModLoad: 00007ffe`f25d0000 00007ffe`f25fb000   C:\WINDOWS\System32\GDI32.dll
+ModLoad: 00007ffe`f2380000 00007ffe`f24a9000   C:\WINDOWS\System32\gdi32full.dll
+ModLoad: 00007ffe`f1be0000 00007ffe`f1c83000   C:\WINDOWS\System32\msvcp_win.dll
+ModLoad: 00007ffe`f1c90000 00007ffe`f1ddc000   C:\WINDOWS\System32\ucrtbase.dll
+(2ee0.9660): Break instruction exception - code 80000003 (first chance)
+ntdll!LdrpDoDebuggerBreak+0x35:
+00007ffe`f4935245 cc              int     3
+0:000> cdb: Reading initial command 'g; g; kb; q'
+ModLoad: 00007ffe`f2ce0000 00007ffe`f2d11000   C:\WINDOWS\System32\IMM32.DLL
+ModLoad: 00007ffe`f3420000 00007ffe`f34c8000   C:\WINDOWS\System32\sechost.dll
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+Deferred                                       srv*
+Symbol search path is: srv*
+Executable search path is: 
+ModLoad: 00007ff7`18070000 00007ff7`1808a000   python.exe
+ModLoad: 00007ffe`f4810000 00007ffe`f4a7c000   ntdll.dll
+ModLoad: 00007ffe`f30d0000 00007ffe`f319b000   C:\WINDOWS\System32\KERNEL32.DLL
+ModLoad: 00007ffe`f1eb0000 00007ffe`f22b7000   C:\WINDOWS\System32\KERNELBASE.dll
+ModLoad: 00007ffe`f1c90000 00007ffe`f1ddc000   C:\WINDOWS\System32\ucrtbase.dll
+ModLoad: 00007ffe`cfbc0000 00007ffe`cfbde000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\VCRUNTIME140.dll
+ModLoad: 00007ffe`55e70000 00007ffe`56524000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\python312.dll
+ModLoad: 00007ffe`f3ee0000 00007ffe`f3f60000   C:\WINDOWS\System32\WS2_32.dll
+ModLoad: 00007ffe`e7740000 00007ffe`e774b000   C:\WINDOWS\SYSTEM32\VERSION.dll
+ModLoad: 00007ffe`f2770000 00007ffe`f2819000   C:\WINDOWS\System32\msvcrt.dll
+ModLoad: 00007ffe`f35d0000 00007ffe`f36e8000   C:\WINDOWS\System32\RPCRT4.dll
+ModLoad: 00007ffe`f2920000 00007ffe`f29dc000   C:\WINDOWS\System32\ADVAPI32.dll
+ModLoad: 00007ffe`f1870000 00007ffe`f189a000   C:\WINDOWS\SYSTEM32\bcrypt.dll
+ModLoad: 00007ffe`f3420000 00007ffe`f34c8000   C:\WINDOWS\System32\sechost.dll
+(8ff4.8f60): Break instruction exception - code 80000003 (first chance)
+ModLoad: 00007ffe`f22c0000 00007ffe`f236c000   C:\WINDOWS\System32\bcryptprimitives.dll
+ModLoad: 00000213`82390000 00000213`8239f000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\python3.DLL
+ModLoad: 00000213`82390000 00000213`8239f000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\python3.DLL
+ModLoad: 00007ffe`5c370000 00007ffe`5c49c000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\ml_dtypes\_ml_dtypes_ext.cp312-win_amd64.pyd
+ModLoad: 00007ffe`e1650000 00007ffe`e165c000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\VCRUNTIME140_1.dll
+ModLoad: 00007ffe`9a700000 00007ffe`9a78d000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\ml_dtypes.libs\msvcp140-a4c2229bdc2a2a630acdc095b4d86008.dll
+ModLoad: 00007ffe`57390000 00007ffe`57759000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\numpy\_core\_multiarray_umath.cp312-win_amd64.pyd
+ModLoad: 00007ffd`ea6d0000 00007ffd`eba7d000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\numpy.libs\libscipy_openblas64_-4e39871015dc1470c682dc512497ee22.dll
+ModLoad: 00007ffe`b0e10000 00007ffe`b0e31000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\DLLs\_ctypes.pyd
+ModLoad: 00007ffe`f3280000 00007ffe`f3419000   C:\WINDOWS\System32\ole32.dll
+ModLoad: 00007ffe`f1be0000 00007ffe`f1c83000   C:\WINDOWS\System32\msvcp_win.dll
+ModLoad: 00007ffe`f25d0000 00007ffe`f25fb000   C:\WINDOWS\System32\GDI32.dll
+ModLoad: 00007ffe`e1630000 00007ffe`e163b000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\DLLs\libffi-8.dll
+ModLoad: 00007ffe`f1df0000 00007ffe`f1e17000   C:\WINDOWS\System32\win32u.dll
+ModLoad: 00007ffe`f2380000 00007ffe`f24a9000   C:\WINDOWS\System32\gdi32full.dll
+ModLoad: 00007ffe`f44e0000 00007ffe`f46bf000   C:\WINDOWS\System32\USER32.dll
+ModLoad: 00007ffe`f2d20000 00007ffe`f30c5000   C:\WINDOWS\System32\combase.dll
+ModLoad: 00007ffe`f31a0000 00007ffe`f327a000   C:\WINDOWS\System32\OLEAUT32.dll
+ModLoad: 00007ffe`f2ce0000 00007ffe`f2d11000   C:\WINDOWS\System32\IMM32.DLL
+ModLoad: 00007ffe`ca3a0000 00007ffe`ca3be000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\numpy\linalg\_umath_linalg.cp312-win_amd64.pyd
+ModLoad: 00007ffe`cfc60000 00007ffe`cfc6b000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\DLLs\_wmi.pyd
+ModLoad: 00007ffe`ef020000 00007ffe`ef116000   C:\WINDOWS\SYSTEM32\PROPSYS.dll
+ModLoad: 00007ffe`c2940000 00007ffe`c2952000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\DLLs\_hashlib.pyd
+ModLoad: 00007ffe`556e0000 00007ffe`55e66000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\DLLs\libcrypto-3-x64.dll
+ModLoad: 00007ffe`f1990000 00007ffe`f1b0e000   C:\WINDOWS\System32\CRYPT32.dll
+ModLoad: 00007ffe`b1de0000 00007ffe`b1df6000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\DLLs\_bz2.pyd
+ModLoad: 00007ffe`b0570000 00007ffe`b059a000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\DLLs\_lzma.pyd
+ModLoad: 00007ffe`55260000 00007ffe`556dd000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\artlite\_native.pyd
+ModLoad: 00007ffe`af7f0000 00007ffe`af811000   C:\WINDOWS\SYSTEM32\MSVCP140D_ATOMIC_WAIT.dll
+ModLoad: 00007ffe`b00d0000 00007ffe`b0101000   C:\WINDOWS\SYSTEM32\VCRUNTIME140D.dll
+ModLoad: 00007ffe`8a3a0000 00007ffe`8a47a000   C:\WINDOWS\SYSTEM32\MSVCP140D.dll
+ModLoad: 00007ffd`fed30000 00007ffd`fef1d000   C:\WINDOWS\SYSTEM32\xrt_coreutil.dll
+ModLoad: 00007ffe`ca8f0000 00007ffe`ca8ff000   C:\WINDOWS\SYSTEM32\VCRUNTIME140_1D.dll
+ModLoad: 00000213`82440000 00000213`8244f000   C:\WINDOWS\SYSTEM32\VCRUNTIME140_1D.dll
+ModLoad: 00007ffe`57180000 00007ffe`57384000   C:\WINDOWS\SYSTEM32\ucrtbased.dll
+ModLoad: 00007ffe`ee550000 00007ffe`ee59a000   C:\WINDOWS\SYSTEM32\dxcore.dll
+ModLoad: 00007ffe`b0d60000 00007ffe`b0d76000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\DLLs\_socket.pyd
+ModLoad: 00007ffe`f01b0000 00007ffe`f01e3000   C:\WINDOWS\SYSTEM32\IPHLPAPI.DLL
+ModLoad: 00007ffe`bc170000 00007ffe`bc179000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\DLLs\select.pyd
+ModLoad: 00007ffe`a44d0000 00007ffe`a454c000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\mlir_aie\python\aie\_mlir_libs\_mlir.cp312-win_amd64.pyd
+ModLoad: 00007ffe`a5d70000 00007ffe`a5dc9000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\mlir_aie\python\aie\_mlir_libs\nanobind-mlir.dll
+ModLoad: 00007ffe`55030000 00007ffe`55255000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\mlir_aie\python\aie\_mlir_libs\MLIRPythonSupport-mlir.dll
+ModLoad: 00007ffd`d4bc0000 00007ffd`da95f000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\mlir_aie\python\aie\_mlir_libs\AIEAggregateCAPI.dll
+ModLoad: 00007ffe`af7c0000 00007ffe`af7e4000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\mlir_aie\python\aie\_mlir_libs\_mlirRegisterEverything.cp312-win_amd64.pyd
+ModLoad: 00007ffe`98050000 00007ffe`980d8000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\mlir_aie\python\aie\_mlir_libs\_mlirDialectsTransform.cp312-win_amd64.pyd
+ModLoad: 00007ffe`ad900000 00007ffe`ad940000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\mlir_aie\python\aie\_mlir_libs\_mlirTransformInterpreter.cp312-win_amd64.pyd
+ModLoad: 00007ffe`bb7e0000 00007ffe`bb7e8000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\DLLs\_uuid.pyd
+ModLoad: 00007ffe`9c230000 00007ffe`9c282000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\mlir_aie\python\aie\_mlir_libs\_aie.cp312-win_amd64.pyd
+ModLoad: 00007ffe`bb530000 00007ffe`bb539000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\DLLs\_queue.pyd
+ModLoad: 00007ffe`ad6c0000 00007ffe`ad6f7000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\numpy\random\_bounded_integers.cp312-win_amd64.pyd
+ModLoad: 00007ffe`ad520000 00007ffe`ad54f000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\numpy\random\bit_generator.cp312-win_amd64.pyd
+ModLoad: 00007ffe`a5d10000 00007ffe`a5d40000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\numpy\random\_common.cp312-win_amd64.pyd
+ModLoad: 00007ffe`91470000 00007ffe`9150e000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\numpy\random\_generator.cp312-win_amd64.pyd
+ModLoad: 00007ffe`b04f0000 00007ffe`b050e000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\numpy\random\_pcg64.cp312-win_amd64.pyd
+ModLoad: 00007ffe`aed40000 00007ffe`aed5b000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\numpy\random\_mt19937.cp312-win_amd64.pyd
+ModLoad: 00007ffe`ab8c0000 00007ffe`ab8db000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\numpy\random\_philox.cp312-win_amd64.pyd
+ModLoad: 00007ffe`a8ae0000 00007ffe`a8af4000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\numpy\random\_sfc64.cp312-win_amd64.pyd
+ModLoad: 00007ffe`96be0000 00007ffe`96c66000   C:\Users\videl\Desktop\artlite\.venv\Lib\site-packages\numpy\random\mtrand.cp312-win_amd64.pyd
+ModLoad: 00007ffe`b66e0000 00007ffe`b66ea000   C:\Users\videl\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\DLLs\_multiprocessing.pyd
+ModLoad: 00007ffd`fec90000 00007ffd`fed21000   C:\WINDOWS\System32\DriverStore\FileRepository\kipudrv.inf_amd64_19a9c5cead79deb0\xrt_core.dll
+ModLoad: 00007ffe`f3f70000 00007ffe`f43f8000   C:\WINDOWS\System32\SETUPAPI.dll
+device ok
+exe ok
+[dbg] pdi=209728 xclbin=212736
+(8ff4.8f60): C++ EH exception - code e06d7363 (first chance)
+[dbg] register failed: Invalid xclbin
+(8ff4.8f60): C++ EH exception - code e06d7363 (first chance)
+(8ff4.8f60): C++ EH exception - code e06d7363 (first chance)
+(8ff4.8f60): C++ EH exception - code e06d7363 (first chance)
+(8ff4.8f60): C++ EH exception - code e06d7363 (first chance)
+(8ff4.8f60): C++ EH exception - code e06d7363 (first chance)
+(8ff4.8f60): C++ EH exception - code e06d7363 (first chance)
+(8ff4.8f60): C++ EH exception - code e06d7363 (first chance)
+(8ff4.8f60): C++ EH exception - code e06d7363 (first chance)
+ERR RuntimeError Invalid xclbin
+Traceback (most recent call last):
+  File "C:\Users\videl\Desktop\artlite\devtest.py", line 10, in <module>
+    ctx = dev.create_context(exe)
+          ^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: Invalid xclbin
+ModLoad: 00007ffe`f0740000 00007ffe`f075b000   C:\WINDOWS\SYSTEM32\kernel.appcore.dll
+RetAddr               : Args to Child                                                           : Call Site
+00007ffe`f311170b     : 00000000`00000000 00000000`00000000 ffffffff`fffffffe 00000000`00000000 : ntdll!NtTerminateProcess+0x14
+00007ffe`f1d30813     : 00000000`00000000 00000000`00000000 00000000`00000000 000000ee`1d7ef930 : KERNEL32!ExitProcessImplementation+0xb
+*** WARNING: Unable to verify checksum for python.exe
+00007ff7`18071297     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000001 : ucrtbase!common_exit+0xc7
+00007ffe`f30fdda7     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : python+0x1297
+00007ffe`f48d9c6c     : 00000000`00000000 00000000`00000000 000004f0`fffffb30 000004d0`fffffb30 : KERNEL32!BaseThreadInitThunk+0x17
+00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!RtlUserThreadStart+0x2c
+quit:
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\atlmfc.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\ObjectiveC.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\concurrency.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\cpp_rest.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\stl.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\Windows.Data.Json.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\Windows.Media.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\windows.natvis'
+NatVis script unloaded from 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\Visualizers\winrt.natvis'

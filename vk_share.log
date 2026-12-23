@@ -1,0 +1,8 @@
+Vulkan GPU0: AMD Radeon(TM) 880M Graphics
+Vulkan GPU1: NVIDIA GeForce RTX 5070 Laptop GPU
+Vulkan device created on Radeon 880M, compute queue family 0
+Vulkan host-visible buffer: req.size=8192 memoryType=1 mapped ptr=0x1e674980000 page-aligned=True
+wrapped Vulkan ptr in XRT/Artlite: paddr=0x15000
+NPU output from Vulkan buffer bit-identical to normal path: True
+Vulkan buffer content unchanged after NPU read: True
+OK: same Vulkan/RAM buffer read directly by the NPU kernel (no copy)

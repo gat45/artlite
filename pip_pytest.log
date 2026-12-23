@@ -1,0 +1,6 @@
+Resolved 6 packages in 555ms
+Prepared 2 packages in 777ms
+Installed 3 packages in 67ms
+ + iniconfig==2.3.1
+ + pluggy==1.7.0
+ + pytest==9.2.0

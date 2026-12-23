@@ -134,11 +134,13 @@ large_pages_state large_pages() {
 
 region::region(size_t n) : host(host_alloc(n)), size(round_up(n)) {}
 
+region::region(void* external_host, size_t n) : host(external_host), size(round_up(n)) { owned = false; }
+
 region::~region() {
   device::region_gone();
   xrt.reset();
   hold.reset();
-  host_free(host, size);
+  if (owned) host_free(host, size);
 }
 
 xrt::bo* region::made() {

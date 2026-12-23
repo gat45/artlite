@@ -1,0 +1,8 @@
+expert bytes: first 16 = [53, 1, 192, 252, 7, 88, 182, 204, 164, 111, 121, 200, 180, 117, 49, 135]
+SiluOperator compiled
+normal NPU output: first 4 = [1.662222480459641e-38, -9.058567229658365e-10, 593736278999040.0, -9.058567229658365e-10]
+external buffer wrapped: paddr=0x15000 host=0x14b06250000
+external NPU output: first 4 = [1.662222480459641e-38, -9.058567229658365e-10, 593736278999040.0, -9.058567229658365e-10]
+bit-identical to normal buffer path: True
+external input unchanged after NPU read: True
+OK: NPU kernel read the external RAM buffer directly (no copy into an Artlite buffer)

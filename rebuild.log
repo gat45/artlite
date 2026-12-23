@@ -1,0 +1,118 @@
+Checked 2 packages in 5ms
+DEBUG Found workspace root: C:\Users\videl\Desktop\artlite
+DEBUG Adding root workspace member: C:\Users\videl\Desktop\artlite
+DEBUG Found workspace configuration at `C:\Users\videl\Desktop\artlite\pyproject.toml`
+DEBUG Searching for user configuration in: C:\Users\videl\AppData\Roaming\uv\uv.toml
+DEBUG uv 0.13.5 (46776a95d 2026-10-21 x86_64-pc-windows-msvc)
+DEBUG Marking explicit source tree for reinstall: C:\Users\videl\Desktop\artlite
+DEBUG Searching for default Python interpreter in virtual environments
+DEBUG Found `cpython-3.12.16-windows-x86_64-none` at `C:\Users\videl\Desktop\artlite\.venv\Scripts\python.exe` (virtual environment)
+DEBUG Using Python 3.12.16 environment at: .venv
+DEBUG Using request connect timeout of 10s and read timeout of 30s
+DEBUG Found stale response for: https://github.com/Xilinx/mlir-aie/releases/expanded_assets/latest-wheels-5
+DEBUG Found stale response for: https://github.com/Xilinx/llvm-aie/releases/expanded_assets/nightly
+DEBUG Sending revalidation request for: https://github.com/Xilinx/mlir-aie/releases/expanded_assets/latest-wheels-5
+DEBUG Sending revalidation request for: https://github.com/Xilinx/llvm-aie/releases/expanded_assets/nightly
+DEBUG Found modified response for: https://github.com/Xilinx/llvm-aie/releases/expanded_assets/nightly
+DEBUG Found modified response for: https://github.com/Xilinx/mlir-aie/releases/expanded_assets/latest-wheels-5
+DEBUG Found 308 packages in `--find-links` entry: https://github.com/Xilinx/llvm-aie/releases/expanded_assets/nightly
+DEBUG Found 282 packages in `--find-links` entry: https://github.com/Xilinx/mlir-aie/releases/expanded_assets/latest-wheels-5
+DEBUG Found PEP 621 metadata for `C:\Users\videl\Desktop\artlite` in `pyproject.toml` (artlite)
+DEBUG Solving with installed Python version: 3.12.16
+DEBUG Solving with target Python version: >=3.12.16
+DEBUG Adding direct dependency: artlite*
+DEBUG Searching for a compatible version of artlite @ `file:///C:/Users/videl/Desktop/artlite` (*)
+DEBUG Found static `pyproject.toml` for: artlite @ file:///C:/Users/videl/Desktop/artlite
+DEBUG Tried 1 versions: artlite 1
+DEBUG marker environment resolution took 0.001s
+Resolved 1 package in 2ms
+DEBUG Must revalidate requirement: artlite
+DEBUG Unnecessary package: annotated-doc==0.0.5
+DEBUG Unnecessary package: annotated-types==0.8.0
+DEBUG Unnecessary package: anyio==4.14.2
+DEBUG Unnecessary package: awkward==2.14.0
+DEBUG Unnecessary package: awkward-cpp==57
+DEBUG Unnecessary package: certifi==2026.11.20
+DEBUG Unnecessary package: cffi==2.1.1
+DEBUG Unnecessary package: charset-normalizer==3.4.7
+DEBUG Unnecessary package: click==8.5.0
+DEBUG Unnecessary package: cloudpickle==3.1.2
+DEBUG Unnecessary package: colorama==0.4.6
+DEBUG Unnecessary package: fastapi==0.143.3
+DEBUG Unnecessary package: fsspec==2026.9.0
+DEBUG Unnecessary package: gguf==0.19.0
+DEBUG Unnecessary package: gigatoken==0.10.0
+DEBUG Unnecessary package: h11==0.16.0
+DEBUG Unnecessary package: httpcore==1.0.9
+DEBUG Unnecessary package: httpx==0.28.1
+DEBUG Unnecessary package: idna==3.20
+DEBUG Unnecessary package: jinja2==3.1.6
+DEBUG Unnecessary package: llguidance==1.9.1
+DEBUG Unnecessary package: llvm-aie==22.0.0.2026121001+ec00ccf6
+DEBUG Unnecessary package: markdown-it-py==4.2.0
+DEBUG Unnecessary package: markupsafe==3.0.3
+DEBUG Unnecessary package: mdurl==0.1.2
+DEBUG Unnecessary package: miniaudio==1.71
+DEBUG Unnecessary package: ml-dtypes==0.7.0
+DEBUG Unnecessary package: mlir-aie==1.5.1.dev71+gfdd9578
+DEBUG Unnecessary package: nanobind==3.1.0
+DEBUG Unnecessary package: numpy==2.5.5
+DEBUG Unnecessary package: opentelemetry-api==1.45.3
+DEBUG Unnecessary package: packaging==26.2
+DEBUG Unnecessary package: pathspec==1.1.1
+DEBUG Unnecessary package: pillow==13.0.0
+DEBUG Unnecessary package: pycparser==3.12
+DEBUG Unnecessary package: pydantic==2.13.5
+DEBUG Unnecessary package: pydantic-core==2.46.5
+DEBUG Unnecessary package: pygments==2.20.0
+DEBUG Unnecessary package: python-multipart==0.0.32
+DEBUG Unnecessary package: pyyaml==6.0.3
+DEBUG Unnecessary package: requests==2.34.2
+DEBUG Unnecessary package: rich==15.0.0
+DEBUG Unnecessary package: scikit-build-core==1.2.1
+DEBUG Unnecessary package: shellingham==1.5.4
+DEBUG Unnecessary package: starlette==1.8.0
+DEBUG Unnecessary package: tqdm==4.68.4
+DEBUG Unnecessary package: typer==0.27.2
+DEBUG Unnecessary package: typing-extensions==4.15.0
+DEBUG Unnecessary package: typing-inspection==0.4.4
+DEBUG Unnecessary package: urllib3==2.8.0
+DEBUG Unnecessary package: uvicorn==0.54.0
+DEBUG Unnecessary package: websockets==17.3
+DEBUG Computed cache info: Timestamp(SystemTime { intervals: 134423524181815449 }), None, None, {}, {}. Most recently modified: csrc\shim_xrt\hwctx.cpp
+   Building artlite @ file:///C:/Users/videl/Desktop/artlite
+DEBUG Building: artlite @ file:///C:/Users/videl/Desktop/artlite
+DEBUG Creating build environment for: artlite @ file:///C:/Users/videl/Desktop/artlite
+DEBUG Proceeding without build isolation
+DEBUG Calling `scikit_build_core.build.build_editable("C:\\Users\\videl\\AppData\\Local\\uv\\cache\\builds-v0\\.tmprUxKpN", {}, None)`
+DEBUG *** scikit-build-core 1.2.1 using CMake 3.31.10 (editable)
+DEBUG *** Configuring CMake...
+DEBUG loading initial cache file build\CMakeInit.txt
+DEBUG -- Configuring done (0.1s)
+DEBUG -- Generating done (0.2s)
+DEBUG -- Build files have been written to: C:/Users/videl/Desktop/artlite/build
+DEBUG *** Building project with MSVC...
+DEBUG [ 22%] Built target nanobind-static-abi3
+DEBUG [ 56%] Built target artlite_core
+DEBUG [ 58%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/shim_xrt/hwctx.cpp.obj
+DEBUG hwctx.cpp
+DEBUG [ 60%] Linking CXX static library artlite_xrt.lib
+DEBUG [ 73%] Built target artlite_xrt
+DEBUG [ 75%] Building CXX object CMakeFiles/_native.dir/source_hash.cpp.obj
+DEBUG source_hash.cpp
+DEBUG [ 77%] Linking CXX shared module _native.pyd
+DEBUG [ 98%] Built target _native
+DEBUG [100%] Generating C:/Users/videl/Desktop/artlite/src/artlite/py.typed, C:/Users/videl/Desktop/artlite/src/artlite/_native.pyi
+DEBUG [100%] Built target _native_stub
+DEBUG *** Installing project into wheel...
+DEBUG -- Installing: C:\Users\videl\AppData\Local\Temp\tmperc0orn7\wheel\platlib/artlite/_native.pyd
+DEBUG *** Making editable...
+DEBUG *** Created artlite-0.1.0-cp312-cp312-win_amd64.whl
+DEBUG Built `artlite @ file:///C:/Users/videl/Desktop/artlite` into `artlite-0.1.0-cp312-cp312-win_amd64.whl`
+      Built artlite @ file:///C:/Users/videl/Desktop/artlite
+Prepared 1 package in 8.13s
+DEBUG Uninstalled artlite (19 files, 5 directories)
+Uninstalled 1 package in 3ms
+Installed 1 package in 20ms
+ ~ artlite==0.1.0 (from file:///C:/Users/videl/Desktop/artlite)
+REBUILD_EXIT=0

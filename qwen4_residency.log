@@ -1,0 +1,25 @@
+trace: 40 layers, 16 steps, 11438 uses
+actual served: 11438 uses, 2879 misses -> 74.8% resident
+LRU simulation vs actual: 0 layer-steps differ (of 640)
+C= 32  lru: 74.8% (2879 misses, 4.78 GiB read) | lfu: 75.9% (2753 misses, 4.57 GiB read) | decay: 76.1% (2731 misses, 4.53 GiB read) | oracle: 82.4% (2018 misses, 3.35 GiB read)
+C= 64  lru: 85.1% (1700 misses, 2.82 GiB read) | lfu: 85.1% (1702 misses, 2.82 GiB read) | decay: 85.1% (1702 misses, 2.82 GiB read) | oracle: 85.7% (1640 misses, 2.72 GiB read)
+C=128  lru: 85.7% (1640 misses, 2.72 GiB read) | lfu: 85.7% (1640 misses, 2.72 GiB read) | decay: 85.7% (1640 misses, 2.72 GiB read) | oracle: 85.7% (1640 misses, 2.72 GiB read)
+predict top-8:
+  persistence  recall 0.265 (2837/10686)
+  linear       recall 0.215 (2299/10686)
+  geometric    recall 0.215 (2299/10686)
+  ema          recall 0.329 (3519/10686)
+  ema coverage of next-step LRU misses: 0.001 (3/2498)
+predict top-16:
+  persistence  recall 0.515 (5498/10686)
+  linear       recall 0.496 (5295/10686)
+  geometric    recall 0.496 (5295/10686)
+  ema          recall 0.550 (5874/10686)
+  ema coverage of next-step LRU misses: 0.001 (2/2498)
+predict top-32:
+  persistence  recall 0.603 (6444/10686)
+  linear       recall 0.598 (6393/10686)
+  geometric    recall 0.598 (6393/10686)
+  ema          recall 0.756 (8081/10686)
+  ema coverage of next-step LRU misses: 0.045 (112/2498)
+ExpertResidencyManager layer 0 C=32: hit 69.6% (236/339), evictions 79, {'slots': 32, 'vram_gib': 0.053, 'max_vram_gib': 0.0531005859375}

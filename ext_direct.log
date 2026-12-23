@@ -1,0 +1,6 @@
+ext paddr=0x13000
+pattern A: ext==normal: True
+pattern B: ext==normal: True
+pattern B ext != pattern A ext: True
+ext first 4: [10.0, 10.0, 10.0, 10.0] normal B first 4: [10.0, 10.0, 10.0, 10.0]
+normal buffer paddr=0x8000000, ext paddr=0x13000, same=False

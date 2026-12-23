@@ -1,0 +1,4 @@
+CUDA device: NVIDIA GeForce RTX 5070 Laptop GPU total=7.93 GiB free=6.85 GiB
+16 MiB: H2D 10.5 GB/s (1.60 ms) | D2H 13.1 GB/s (1.28 ms) | D2D 663.7 GB/s (0.03 ms)
+128 MiB: H2D 14.1 GB/s (9.55 ms) | D2H 13.9 GB/s (9.68 ms) | D2D 164.0 GB/s (0.82 ms)
+Host memcpy 128 MiB: 54.7 GB/s (read+write)

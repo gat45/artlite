@@ -1,0 +1,5 @@
+artlite: the prefill's GEMMs run unthrottled on this machine: unpaced (no class faster paced; the closest, qkv.planar: 0.98 of level 0's time)
+Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-Q8PLE-00001-of-00002.gguf (Qwen4): 35 prompt tokens; loaded in 159.6 s: 4.96 GB of weights (32 of 256 experts a layer), 51 MB of KV cache (4096 positions), 126 MB of GDN states, drafter Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-Q8PLE-00001-of-00002.gguf; 9.0 GB of RAM, 9.2 at most
+The capital of France is Paris.
+
+prompt: 35 tokens in 4.70 s (7.5 tokens/s); generation: 8 tokens in 1.76 s (4.54 tokens/s): 3 dispatches of 487.7 ms, 5.6 ms of host inputs each; 5 draft tokens (55.85 ms each), 4 accepted; experts in 32 slots of 256 (direct reads): decode 64.8% of 1914 uses resident, 674 packed in 1.12 s; prefill 1653 staged and 1921 into slots in 4.36 s, waited for 4.24 s; the MTP block's experts in 32 slots of 256: decode 24.4% of 78 uses resident, 59 packed in 0.23 s

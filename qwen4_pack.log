@@ -1,0 +1,8 @@
+full 20.13 GB, pooled(32) 4.96 GB, run_bytes 1781760
+layer 0 expert 17: equal=True nonzero=True slot=1890750464
+layer 0 expert 200: equal=True nonzero=True slot=1940639744
+layer 0: ref pack 600.2 ms, 1st pack 112.6 ms, 2nd pack 2.0 ms
+layer 39 expert 17: equal=True nonzero=True slot=4114386944
+layer 39 expert 200: equal=True nonzero=True slot=4164276224
+layer 39: ref pack 763.6 ms, 1st pack 140.5 ms, 2nd pack 0.9 ms
+OK: Qwen4 expert bytes from the file packed into NPU pool slots match the resident layout

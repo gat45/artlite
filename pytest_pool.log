@@ -1,0 +1,12 @@
+.......sssss                                                             [100%]
+============================== warnings summary ===============================
+.venv\Lib\site-packages\anyio\pytest_plugin.py:14
+  C:\Users\videl\Desktop\artlite-fork\.venv\Lib\site-packages\anyio\pytest_plugin.py:14: PytestRemovedIn10Warning: _pytest.python.CallSpec2 has been renamed to CallSpec.
+  The CallSpec2 alias will be removed in pytest 10.
+  Update imports to use CallSpec instead.
+  See https://docs.pytest.org/en/stable/deprecations.html#callspec2-renamed
+    from _pytest.python import CallSpec2
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+artlite.parallel_compile: 0 design(s) of the selected tests compiled in the background (ARTLITE_COMPILE_JOBS=20; 0 failed)
+7 passed, 5 skipped, 1 warning in 5.98s

@@ -1,0 +1,223 @@
+DEBUG Found workspace root: C:\Users\videl\Desktop\artlite
+DEBUG Adding root workspace member: C:\Users\videl\Desktop\artlite
+DEBUG Found workspace configuration at `C:\Users\videl\Desktop\artlite\pyproject.toml`
+DEBUG Searching for user configuration in: C:\Users\videl\AppData\Roaming\uv\uv.toml
+DEBUG uv 0.13.5 (46776a95d 2026-10-21 x86_64-pc-windows-msvc)
+DEBUG Marking explicit source tree for reinstall: C:\Users\videl\Desktop\artlite
+DEBUG Searching for default Python interpreter in virtual environments
+DEBUG Found `cpython-3.12.16-windows-x86_64-none` at `C:\Users\videl\Desktop\artlite\.venv\Scripts\python.exe` (virtual environment)
+DEBUG Using Python 3.12.16 environment at: .venv
+DEBUG Using request connect timeout of 10s and read timeout of 30s
+DEBUG Found stale response for: https://github.com/Xilinx/llvm-aie/releases/expanded_assets/nightly
+DEBUG Found stale response for: https://github.com/Xilinx/mlir-aie/releases/expanded_assets/latest-wheels-5
+DEBUG Sending revalidation request for: https://github.com/Xilinx/llvm-aie/releases/expanded_assets/nightly
+DEBUG Sending revalidation request for: https://github.com/Xilinx/mlir-aie/releases/expanded_assets/latest-wheels-5
+DEBUG Found modified response for: https://github.com/Xilinx/mlir-aie/releases/expanded_assets/latest-wheels-5
+DEBUG Found 282 packages in `--find-links` entry: https://github.com/Xilinx/mlir-aie/releases/expanded_assets/latest-wheels-5
+DEBUG Found modified response for: https://github.com/Xilinx/llvm-aie/releases/expanded_assets/nightly
+DEBUG Found 308 packages in `--find-links` entry: https://github.com/Xilinx/llvm-aie/releases/expanded_assets/nightly
+DEBUG Found PEP 621 metadata for `C:\Users\videl\Desktop\artlite` in `pyproject.toml` (artlite)
+DEBUG Solving with installed Python version: 3.12.16
+DEBUG Solving with target Python version: >=3.12.16
+DEBUG Adding direct dependency: artlite*
+DEBUG Searching for a compatible version of artlite @ `file:///C:/Users/videl/Desktop/artlite` (*)
+DEBUG Found static `pyproject.toml` for: artlite @ file:///C:/Users/videl/Desktop/artlite
+DEBUG Tried 1 versions: artlite 1
+DEBUG marker environment resolution took 0.001s
+Resolved 1 package in 2ms
+DEBUG Must revalidate requirement: artlite
+DEBUG Unnecessary package: annotated-doc==0.0.5
+DEBUG Unnecessary package: annotated-types==0.8.0
+DEBUG Unnecessary package: anyio==4.14.2
+DEBUG Unnecessary package: awkward==2.14.0
+DEBUG Unnecessary package: awkward-cpp==57
+DEBUG Unnecessary package: certifi==2026.11.20
+DEBUG Unnecessary package: cffi==2.1.1
+DEBUG Unnecessary package: charset-normalizer==3.4.7
+DEBUG Unnecessary package: click==8.5.0
+DEBUG Unnecessary package: cloudpickle==3.1.2
+DEBUG Unnecessary package: colorama==0.4.6
+DEBUG Unnecessary package: fastapi==0.143.3
+DEBUG Unnecessary package: fsspec==2026.9.0
+DEBUG Unnecessary package: gguf==0.19.0
+DEBUG Unnecessary package: gigatoken==0.10.0
+DEBUG Unnecessary package: h11==0.16.0
+DEBUG Unnecessary package: httpcore==1.0.9
+DEBUG Unnecessary package: httpx==0.28.1
+DEBUG Unnecessary package: idna==3.20
+DEBUG Unnecessary package: jinja2==3.1.6
+DEBUG Unnecessary package: llguidance==1.9.1
+DEBUG Unnecessary package: llvm-aie==22.0.0.2026121001+ec00ccf6
+DEBUG Unnecessary package: markdown-it-py==4.2.0
+DEBUG Unnecessary package: markupsafe==3.0.3
+DEBUG Unnecessary package: mdurl==0.1.2
+DEBUG Unnecessary package: miniaudio==1.71
+DEBUG Unnecessary package: ml-dtypes==0.7.0
+DEBUG Unnecessary package: mlir-aie==1.5.1.dev71+gfdd9578
+DEBUG Unnecessary package: nanobind==3.1.0
+DEBUG Unnecessary package: numpy==2.5.5
+DEBUG Unnecessary package: opentelemetry-api==1.45.3
+DEBUG Unnecessary package: packaging==26.2
+DEBUG Unnecessary package: pathspec==1.1.1
+DEBUG Unnecessary package: pillow==13.0.0
+DEBUG Unnecessary package: pycparser==3.12
+DEBUG Unnecessary package: pydantic==2.13.5
+DEBUG Unnecessary package: pydantic-core==2.46.5
+DEBUG Unnecessary package: pygments==2.20.0
+DEBUG Unnecessary package: python-multipart==0.0.32
+DEBUG Unnecessary package: pyyaml==6.0.3
+DEBUG Unnecessary package: requests==2.34.2
+DEBUG Unnecessary package: rich==15.0.0
+DEBUG Unnecessary package: scikit-build-core==1.2.1
+DEBUG Unnecessary package: shellingham==1.5.4
+DEBUG Unnecessary package: starlette==1.8.0
+DEBUG Unnecessary package: tqdm==4.68.4
+DEBUG Unnecessary package: typer==0.27.2
+DEBUG Unnecessary package: typing-extensions==4.15.0
+DEBUG Unnecessary package: typing-inspection==0.4.4
+DEBUG Unnecessary package: urllib3==2.8.0
+DEBUG Unnecessary package: uvicorn==0.54.0
+DEBUG Unnecessary package: websockets==17.3
+DEBUG Computed cache info: Timestamp(SystemTime { intervals: 134423524181815449 }), None, None, {}, {}. Most recently modified: csrc\shim_xrt\hwctx.cpp
+   Building artlite @ file:///C:/Users/videl/Desktop/artlite
+DEBUG Building: artlite @ file:///C:/Users/videl/Desktop/artlite
+DEBUG Creating build environment for: artlite @ file:///C:/Users/videl/Desktop/artlite
+DEBUG Proceeding without build isolation
+DEBUG Calling `scikit_build_core.build.build_editable("C:\\Users\\videl\\AppData\\Local\\uv\\cache\\builds-v0\\.tmpvzmWFo", {"cmake.build-type":"Release"}, None)`
+DEBUG *** scikit-build-core 1.2.1 using CMake 3.31.10 (editable)
+DEBUG *** Configuring CMake...
+DEBUG loading initial cache file build\CMakeInit.txt
+DEBUG -- Building for: NMake Makefiles
+DEBUG -- The CXX compiler identification is MSVC 19.52.37032.0
+DEBUG -- Detecting CXX compiler ABI info
+DEBUG -- Detecting CXX compiler ABI info - done
+DEBUG -- Check for working CXX compiler: C:/Program Files/Microsoft Visual Studio/18/Insiders/VC/Tools/MSVC/14.52.37025/bin/Hostx64/x64/cl.exe - skipped
+DEBUG -- Detecting CXX compile features
+DEBUG -- Detecting CXX compile features - done
+DEBUG -- Performing Test ARTLITE_FORMAT_SECURITY
+DEBUG -- Performing Test ARTLITE_FORMAT_SECURITY - Failed
+DEBUG -- Found Python: C:/Users/videl/Desktop/artlite/.venv/Scripts/python.exe (found suitable version "3.12.16", minimum required is "3.12") found components: Interpreter Development.Module Development.SABIModule
+DEBUG -- Configuring done (4.0s)
+DEBUG -- Generating done (0.2s)
+DEBUG -- Build files have been written to: C:/Users/videl/Desktop/artlite/build
+DEBUG *** Building project with MSVC...
+DEBUG [  1%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/nb_internals.cpp.obj
+DEBUG nb_internals.cpp
+DEBUG [  3%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/nb_func.cpp.obj
+DEBUG nb_func.cpp
+DEBUG [  5%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/nb_type.cpp.obj
+DEBUG nb_type.cpp
+DEBUG [  7%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/nb_enum.cpp.obj
+DEBUG nb_enum.cpp
+DEBUG [  9%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/nb_ndarray.cpp.obj
+DEBUG nb_ndarray.cpp
+DEBUG [ 11%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/nb_static_property.cpp.obj
+DEBUG nb_static_property.cpp
+DEBUG [ 13%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/nb_datetime.cpp.obj
+DEBUG nb_datetime.cpp
+DEBUG [ 15%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/common.cpp.obj
+DEBUG common.cpp
+DEBUG [ 16%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/error.cpp.obj
+DEBUG error.cpp
+DEBUG [ 18%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/trampoline.cpp.obj
+DEBUG trampoline.cpp
+DEBUG [ 20%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/implicit.cpp.obj
+DEBUG implicit.cpp
+DEBUG [ 22%] Linking CXX static library nanobind-static-abi3.lib
+DEBUG [ 22%] Built target nanobind-static-abi3
+DEBUG [ 24%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/awq_rows.cpp.obj
+DEBUG awq_rows.cpp
+DEBUG [ 26%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/bpe.cpp.obj
+DEBUG bpe.cpp
+DEBUG [ 28%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/dequant.cpp.obj
+DEBUG dequant.cpp
+DEBUG [ 30%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/engram.cpp.obj
+DEBUG engram.cpp
+DEBUG [ 32%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/executable.cpp.obj
+DEBUG executable.cpp
+DEBUG [ 33%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/file_reads.cpp.obj
+DEBUG file_reads.cpp
+DEBUG [ 35%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/gguf_json.cpp.obj
+DEBUG gguf_json.cpp
+DEBUG [ 37%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/memory.cpp.obj
+DEBUG memory.cpp
+DEBUG [ 39%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/moe_host.cpp.obj
+DEBUG moe_host.cpp
+DEBUG [ 41%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/moe_pool.cpp.obj
+DEBUG moe_pool.cpp
+DEBUG [ 43%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/pack_run.cpp.obj
+DEBUG pack_run.cpp
+DEBUG [ 45%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/panels.cpp.obj
+DEBUG panels.cpp
+DEBUG [ 47%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/paro_rounds.cpp.obj
+DEBUG paro_rounds.cpp
+DEBUG [ 49%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/sampling.cpp.obj
+DEBUG sampling.cpp
+DEBUG C:\Users\videl\Desktop\artlite\csrc\artlite\sampling.cpp(39): warning C4319: '~' : zéro étendant 'uint32_t' vers 'uint64_t' d'une taille supérieure
+DEBUG [ 50%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/scratchpad.cpp.obj
+DEBUG scratchpad.cpp
+DEBUG [ 52%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/slot_pack.cpp.obj
+DEBUG slot_pack.cpp
+DEBUG [ 54%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/tile_pack.cpp.obj
+DEBUG tile_pack.cpp
+DEBUG [ 56%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/torch_randn.cpp.obj
+DEBUG torch_randn.cpp
+DEBUG [ 56%] Built target artlite_core
+DEBUG [ 58%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/shim_xrt/device.cpp.obj
+DEBUG device.cpp
+DEBUG [ 60%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/shim_xrt/bo.cpp.obj
+DEBUG bo.cpp
+DEBUG [ 62%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/shim_xrt/hwctx.cpp.obj
+DEBUG hwctx.cpp
+DEBUG [ 64%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/shim_xrt/xclbin.cpp.obj
+DEBUG xclbin.cpp
+DEBUG [ 66%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/artlite/kernel_xrt.cpp.obj
+DEBUG kernel_xrt.cpp
+DEBUG [ 67%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/artlite/file_io.cpp.obj
+DEBUG file_io.cpp
+DEBUG [ 69%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/artlite/profiler.cpp.obj
+DEBUG profiler.cpp
+DEBUG [ 71%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/artlite/turn.cpp.obj
+DEBUG turn.cpp
+DEBUG [ 73%] Linking CXX static library artlite_xrt.lib
+DEBUG [ 73%] Built target artlite_xrt
+DEBUG [ 75%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/module.cpp.obj
+DEBUG module.cpp
+DEBUG [ 77%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/device.cpp.obj
+DEBUG device.cpp
+DEBUG [ 79%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/dispatch.cpp.obj
+DEBUG dispatch.cpp
+DEBUG [ 81%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/scratchpad.cpp.obj
+DEBUG scratchpad.cpp
+DEBUG [ 83%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/profiler.cpp.obj
+DEBUG profiler.cpp
+DEBUG [ 84%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/gguf.cpp.obj
+DEBUG gguf.cpp
+DEBUG [ 86%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/sampling.cpp.obj
+DEBUG sampling.cpp
+DEBUG [ 88%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/pack.cpp.obj
+DEBUG pack.cpp
+DEBUG [ 90%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/moe.cpp.obj
+DEBUG moe.cpp
+DEBUG [ 92%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/text.cpp.obj
+DEBUG text.cpp
+DEBUG [ 94%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/errors.cpp.obj
+DEBUG errors.cpp
+DEBUG [ 96%] Building CXX object CMakeFiles/_native.dir/source_hash.cpp.obj
+DEBUG source_hash.cpp
+DEBUG [ 98%] Linking CXX shared module _native.pyd
+DEBUG [ 98%] Built target _native
+DEBUG [100%] Generating C:/Users/videl/Desktop/artlite/src/artlite/py.typed, C:/Users/videl/Desktop/artlite/src/artlite/_native.pyi
+DEBUG [100%] Built target _native_stub
+DEBUG *** Installing project into wheel...
+DEBUG -- Installing: C:\Users\videl\AppData\Local\Temp\tmpo728gztv\wheel\platlib/artlite/_native.pyd
+DEBUG *** Making editable...
+DEBUG *** Created artlite-0.1.0-cp312-cp312-win_amd64.whl
+DEBUG Built `artlite @ file:///C:/Users/videl/Desktop/artlite` into `artlite-0.1.0-cp312-cp312-win_amd64.whl`
+      Built artlite @ file:///C:/Users/videl/Desktop/artlite
+Prepared 1 package in 2m 37s
+DEBUG Uninstalled artlite (19 files, 5 directories)
+Uninstalled 1 package in 11ms
+Installed 1 package in 39ms
+ ~ artlite==0.1.0 (from file:///C:/Users/videl/Desktop/artlite)
+REBUILD_EXIT=0

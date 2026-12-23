@@ -1,0 +1,9 @@
+artlite-bench: Qwen3.5-0.8B-IQ4_NL.gguf (Qwen3.5): loaded in 9.5 s: 0.51 GB of weights, 31 MB of KV cache (4096 positions), 19 MB of GDN states; 1.2 GB of RAM, 1.4 at most
+| model                          |       size |     params | backend    |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --------------: | -------------------: |
+| qwen35 0.8B IQ4_NL             | 472.93 MiB |   752.39 M | NPU        |           pp128 |       3529.61 ± 0.00 |
+| qwen35 0.8B IQ4_NL             | 472.93 MiB |   752.39 M | NPU        |           pp512 |       5976.02 ± 0.00 |
+| qwen35 0.8B IQ4_NL             | 472.93 MiB |   752.39 M | NPU        |             tg8 |         77.85 ± 0.00 |
+artlite-bench: Qwen3.5-0.8B-IQ4_NL.gguf: the prefill's dense GEMMs ran unpaced (calibrated: nothing throttles them here)
+
+build: 4e833e88e (1)

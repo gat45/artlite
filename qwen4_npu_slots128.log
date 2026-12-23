@@ -1,0 +1,4 @@
+Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-Q8PLE-00001-of-00002.gguf (Qwen4): 35 prompt tokens; loaded in 47.0 s: 11.46 GB of weights (128 of 256 experts a layer), 51 MB of KV cache (4096 positions), 126 MB of GDN states, drafter Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-Q8PLE-00001-of-00002.gguf; 15.5 GB of RAM, 15.9 at most
+The capital of France is Paris.
+
+prompt: 35 tokens in 4.50 s (7.8 tokens/s); generation: 8 tokens in 1.06 s (7.53 tokens/s): 3 dispatches of 259.9 ms, 4.6 ms of host inputs each; 5 draft tokens (52.84 ms each), 4 accepted; experts in 128 slots of 256 (direct reads): decode 86.2% of 1914 uses resident, 264 packed in 0.45 s; prefill 0 staged and 2933 into slots in 4.09 s, waited for 4.02 s; the MTP block's experts in 128 slots of 256: decode 25.6% of 78 uses resident, 58 packed in 0.22 s

@@ -1,0 +1,19 @@
+[dbg] pdi=368 xclbin=3376
+[dbg] xclbin parsed
+[dbg] registered
+[dbg] hw_context ok
+[dbg] kernel ok
+[dbg] pdi=1072368 xclbin=1075376
+[dbg] xclbin parsed
+[dbg] registered
+[dbg] hw_context ok
+[dbg] kernel ok
+Qwen3.5-0.8B-IQ4_NL.gguf (Qwen3.5): 25 prompt tokens; loaded in 18.1 s: 0.51 GB of weights, 31 MB of KV cache (4096 positions), 19 MB of GDN states; 1.3 GB of RAM, 1.4 at most
+1. The NPU unlocks hidden potential in every core.
+2. It processes data faster than ever before.
+3. It brings AI power directly to your device.
+4. It's the new standard for high-performance computing.
+5. It's the future of smart, connected devices.
+6. It's the engine powering the next generation of AI.
+
+prompt: 25 tokens in 0.07 s (340.7 tokens/s); generation: 76 tokens in 1.15 s (66.30 tokens/s): 70 dispatches of 15.1 ms, 0.5 ms of host inputs each; 66 context draft tokens, 5 accepted

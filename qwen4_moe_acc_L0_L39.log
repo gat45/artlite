@@ -1,0 +1,14 @@
+layer 0: image 0.50 GB in 0.0s
+layer 0: packed in 0.3s
+layer 0: experts compiled in 0.2s
+layer 0: experts 12 chunks (25.6 ms) IQ4_XS gu cos=0.9998706 nan=0 rel=1.61e-02 rel_max=2.71e-02; Q4_K down cos=0.9999459 nan=0 rel=1.04e-02 rel_max=1.62e-02
+layer 0 shared T=256: Q8_0 silu(gate)*up cos=0.9998635 nan=0 rel=1.67e-02 rel_max=1.92e-02 (29.5 ms)
+layer 39: image 0.51 GB in 0.0s
+layer 39: packed in 0.2s
+layer 39: experts compiled in 0.1s
+layer 39: experts 14 chunks (8.0 ms) IQ4_XS gu cos=0.9998636 nan=0 rel=1.65e-02 rel_max=2.53e-02; Q4_K down cos=0.9999464 nan=0 rel=1.04e-02 rel_max=1.90e-02
+layer 39 shared T=256: Q8_0 silu(gate)*up cos=0.9998849 nan=0 rel=1.52e-02 rel_max=1.47e-02 (32.5 ms)
+GATE layer 0 experts: cos=0.9998706 nan=0 rel=1.61e-02 plan(cos>0.9999)=FAIL test_prefill(rel<3.5e-2)=PASS
+GATE layer 0 shared: cos=0.9998635 nan=0 rel=1.67e-02 plan(cos>0.9999)=FAIL test_prefill(rel<3.5e-2)=PASS
+GATE layer 39 experts: cos=0.9998636 nan=0 rel=1.65e-02 plan(cos>0.9999)=FAIL test_prefill(rel<3.5e-2)=PASS
+GATE layer 39 shared: cos=0.9998849 nan=0 rel=1.52e-02 plan(cos>0.9999)=FAIL test_prefill(rel<3.5e-2)=PASS

@@ -1,0 +1,236 @@
+[06:37:31] [METRICS none] indisponible: Expecting value: line 1 column 1 (char 0)
+[06:37:36 SWGLU] miroir swiglu : M_OUTPUT_MAX 768 (économie 13.3 KB .bss)
+[AIECC-RESOLVE] Using: C:\Python313\Lib\site-packages\mlir_aie\bin\aiecc.exe (size=109754880)
+[AIECC-RESOLVE] Using: C:\Python313\Lib\site-packages\mlir_aie\bin\aiecc.exe (size=109754880)
+[AIECC-RUN] command=['C:\\Python313\\Lib\\site-packages\\llvm-aie\\bin\\clang.exe', '-O2', '-std=c++20', '--target=aie2p-none-unknown-elf', '-Wno-parentheses', '-Wno-attributes', '-Wno-macro-redefined', '-Wno-empty-body', '-Wno-missing-template-arg-list-after-template-kw', '-IC:\\Python313\\Lib\\site-packages\\mlir_aie\\include', '-IC:\\Python313\\Lib\\site-packages\\mlir_aie\\aie_runtime_lib\\AIE2P', '-includeE:\\trixdna_test\\smart_compiler_fixed\\v212_swiglu_mirror\\aie_kernels\\aie_platform_shim.h', '-isystem', 'C:\\Python313\\Lib\\site-packages\\llvm-aie\\include\\aie2p-none-unknown-elf\\c++\\v1', '-isystem', 'C:\\Python313\\Lib\\site-packages\\llvm-aie\\include\\c++\\v1', '-DDIM_K=4096', '-DGROUP_SIZE=32', '-c', 'E:\\trixdna_test\\smart_compiler_fixed\\v212_swiglu_mirror\\aie_kernels\\aie2p\\dual_fused_dequant_gemv_silu_mul.cc', '-o', 'E:\\trixdna_test\\smart_compiler_fixed\\build_swiglu_dual\\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o']
+E:\trixdna_test\smart_compiler_fixed\v212_swiglu_mirror\aie_kernels\aie2p\dual_fused_dequant_gemv_silu_mul.cc:256:46: error: no matching function for call to 'mul'
+  256 |         aie::vector<float, 16> r0 = aie::add(aie::mul(d, aie::add(aie::mul(d, c_q2), c_q1)), c_q0);
+      |                                              ^~~~~~~~
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4566:16: note: candidate template ignored: couldn't infer template argument 'AccumTag'
+ 4566 | constexpr auto mul(const Vec1 &v1, const Vec2 &v2) -> accum<AccumTag, Vec1::size()>
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4632:16: note: candidate template ignored: couldn't infer template argument 'AccumTag'
+ 4632 | constexpr auto mul(E a, const Vec &v) -> accum<AccumTag, Vec::size()>
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4698:16: note: candidate template ignored: couldn't infer template argument 'AccumTag'
+ 4698 | constexpr auto mul(const Vec &v, E a) -> accum<AccumTag, Vec::size()>
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4762:16: note: candidate template ignored: constraints not satisfied [with Vec1 = aie::vector<float, 16>, Vec2 = result_type_t<aie::accum<__accfloat, 16>>]
+ 4762 | constexpr auto mul(const Vec1 &v1, const Vec2 &v2)
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4759:28: note: because 'aie::accum<__accfloat, 16>' does not satisfy 'VectorOrOp'
+ 4759 | template <VectorOrOp Vec1, VectorOrOp Vec2>
+      |                            ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:244:22: note: because 'detail::is_vector_or_op_v<aie::accum<__accfloat, 16>>' evaluated to false
+  244 | concept VectorOrOp = detail::is_vector_or_op_v<T>;
+      |                      ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4790:16: note: candidate template ignored: constraints not satisfied [with E = aie::vector<float, 16>, Vec = result_type_t<aie::accum<__accfloat, 16>>]
+ 4790 | constexpr auto mul(E a, const Vec &v)
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4787:11: note: because 'aie::vector<float, 16>' does not satisfy 'ElemOrOp'
+ 4787 | template <ElemOrOp E, VectorOrOp Vec>
+      |           ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:208:20: note: because 'detail::is_elem_or_op_v<aie::vector<float, 16>>' evaluated to false
+  208 | concept ElemOrOp = detail::is_elem_or_op_v<T>;
+      |                    ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4818:16: note: candidate template ignored: constraints not satisfied [with Vec = aie::vector<float, 16>, E = result_type_t<aie::accum<__accfloat, 16>>]
+ 4818 | constexpr auto mul(const Vec &v, E a)
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4815:27: note: because 'aie::accum<__accfloat, 16>' does not satisfy 'ElemOrOp'
+ 4815 | template <VectorOrOp Vec, ElemOrOp E>
+      |                           ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:208:20: note: because 'detail::is_elem_or_op_v<aie::accum<__accfloat, 16>>' evaluated to false
+  208 | concept ElemOrOp = detail::is_elem_or_op_v<T>;
+      |                    ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:7502:6: note: candidate template ignored: constraints not satisfied [with T1 = aie::vector<float, 16>, T2 = result_type_t<aie::accum<__accfloat, 16>>]
+ 7502 | auto mul(T1 a, T2 b) requires(detail::is_floating_point_v<T1> &&
+      |      ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:7502:31: note: because 'detail::is_floating_point_v<aie::vector<float, 16>>' evaluated to false
+ 7502 | auto mul(T1 a, T2 b) requires(detail::is_floating_point_v<T1> &&
+      |                               ^
+E:\trixdna_test\smart_compiler_fixed\v212_swiglu_mirror\aie_kernels\aie2p\dual_fused_dequant_gemv_silu_mul.cc:257:49: error: no matching function for call to 'sub'
+  257 |         aie::vector<float, 16> r = aie::mul(r0, aie::sub(c_two, aie::mul(d, r0)));
+      |                                                 ^~~~~~~~
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:7487:3: note: candidate template ignored: deduced conflicting types for parameter 'T' ('aie::vector<float, 16>' vs. 'accum<__accfloat, vector<float, 16>::size()>')
+ 7487 | T sub(T a, T b) requires(detail::is_floating_point_v<T>)
+      |   ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4250:6: note: candidate template ignored: constraints not satisfied [with Vec1 = aie::vector<float, 16>, Vec2 = accum<__accfloat, vector<float, 16>::size()>]
+ 4250 | auto sub(const Vec1 &v1, const Vec2 &v2) -> aie_dm_resource_remove_t<Vec1>
+      |      ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4248:24: note: because 'aie::accum<__accfloat, 16>' does not satisfy 'Vector'
+ 4248 | template <Vector Vec1, Vector Vec2> requires(is_same_vector_v<Vec1, Vec2>)
+      |                        ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:217:18: note: because 'detail::is_vector<aie_dm_resource_remove_t<aie::accum<__accfloat, 16>>>::value' evaluated to false
+  217 | concept Vector = detail::is_vector<aie_dm_resource_remove_t<T>>::value || detail::is_vector_ref<aie_dm_resource_remove_t<T>>::value;
+      |                  ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:217:75: note: and 'detail::is_vector_ref<aie_dm_resource_remove_t<aie::accum<__accfloat, 16>>>::value' evaluated to false
+  217 | concept Vector = detail::is_vector<aie_dm_resource_remove_t<T>>::value || detail::is_vector_ref<aie_dm_resource_remove_t<T>>::value;
+      |                                                                           ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4306:6: note: candidate template ignored: constraints not satisfied [with E = aie::vector<float, 16>, Vec = accum<__accfloat, vector<float, 16>::size()>]
+ 4306 | auto sub(E a, const Vec &v) -> aie_dm_resource_remove_t<Vec>
+      |      ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4304:11: note: because 'aie::vector<float, 16>' does not satisfy 'Elem'
+ 4304 | template <Elem E, Vector Vec> requires(is_valid_elem_op_v<E, typename Vec::value_type>)
+      |           ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:181:16: note: because 'aie::vector<float, 16>' does not satisfy 'ElemBaseType'
+  181 | concept Elem = ElemBaseType<T> || detail::is_vector_elem_ref<T>::value;
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:172:29: note: because 'detail::is_valid_element_type<aie::vector<float, 16>>::value' evaluated to false
+  172 | concept ElemBaseType      = detail::is_valid_element_type<T>::value;
+      |                             ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:181:35: note: and 'detail::is_vector_elem_ref<aie::vector<float, 16>>::value' evaluated to false
+  181 | concept Elem = ElemBaseType<T> || detail::is_vector_elem_ref<T>::value;
+      |                                   ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4333:6: note: candidate template ignored: constraints not satisfied [with Vec = aie::vector<float, 16>, E = accum<__accfloat, vector<float, 16>::size()>]
+ 4333 | auto sub(const Vec &v, E a) -> aie_dm_resource_remove_t<Vec>
+      |      ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4331:23: note: because 'aie::accum<__accfloat, 16>' does not satisfy 'Elem'
+ 4331 | template <Vector Vec, Elem E> requires(is_valid_elem_op_v<E, typename Vec::value_type>)
+      |                       ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:181:16: note: because 'aie::accum<__accfloat, 16>' does not satisfy 'ElemBaseType'
+  181 | concept Elem = ElemBaseType<T> || detail::is_vector_elem_ref<T>::value;
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:172:29: note: because 'detail::is_valid_element_type<aie::accum<__accfloat, 16>>::value' evaluated to false
+  172 | concept ElemBaseType      = detail::is_valid_element_type<T>::value;
+      |                             ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:181:35: note: and 'detail::is_vector_elem_ref<aie::accum<__accfloat, 16>>::value' evaluated to false
+  181 | concept Elem = ElemBaseType<T> || detail::is_vector_elem_ref<T>::value;
+      |                                   ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4417:6: note: candidate template ignored: constraints not satisfied [with Acc1 = aie::vector<float, 16>, Acc2 = accum<__accfloat, vector<float, 16>::size()>]
+ 4417 | auto sub(const Acc1 &acc1, const Acc2 &acc2) -> result_type_t<Acc1>
+      |      ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4414:11: note: because 'aie::vector<float, 16>' does not satisfy 'AccumOrOp'
+ 4414 | template <AccumOrOp Acc1, AccumOrOp Acc2> requires(arch::is(arch::Gen2) &&
+      |           ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:302:21: note: because 'detail::is_accum_or_op_v<aie::vector<float, 16>>' evaluated to false
+  302 | concept AccumOrOp = detail::is_accum_or_op_v<T>;
+      |                     ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4459:16: note: candidate template ignored: constraints not satisfied [with Acc = aie::vector<float, 16>, Vec = accum<__accfloat, vector<float, 16>::size()>]
+ 4459 | constexpr auto sub(const Acc &acc, const Vec &v) -> result_type_t<Acc>
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4457:11: note: because 'aie::vector<float, 16>' does not satisfy 'AccumOrOp'
+ 4457 | template <AccumOrOp Acc, Vector Vec> requires(Acc::size() == Vec::size())
+      |           ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:302:21: note: because 'detail::is_accum_or_op_v<aie::vector<float, 16>>' evaluated to false
+  302 | concept AccumOrOp = detail::is_accum_or_op_v<T>;
+      |                     ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4504:6: note: candidate template ignored: constraints not satisfied [with Acc = aie::vector<float, 16>, E = accum<__accfloat, vector<float, 16>::size()>]
+ 4504 | auto sub(const Acc &acc, E a) -> result_type_t<Acc>
+      |      ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4502:11: note: because 'aie::vector<float, 16>' does not satisfy 'AccumOrOp'
+ 4502 | template <AccumOrOp Acc, Elem E>
+      |           ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:302:21: note: because 'detail::is_accum_or_op_v<aie::vector<float, 16>>' evaluated to false
+  302 | concept AccumOrOp = detail::is_accum_or_op_v<T>;
+      |                     ^
+E:\trixdna_test\smart_compiler_fixed\v212_swiglu_mirror\aie_kernels\aie2p\dual_fused_dequant_gemv_silu_mul.cc:262:36: error: no matching function for call to 'mul'
+  262 |         aie::vector<float, 16> y = aie::mul(aie::mul(hm, N), r);
+      |                                    ^~~~~~~~
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4566:16: note: candidate template ignored: couldn't infer template argument 'AccumTag'
+ 4566 | constexpr auto mul(const Vec1 &v1, const Vec2 &v2) -> accum<AccumTag, Vec1::size()>
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4632:16: note: candidate template ignored: couldn't infer template argument 'AccumTag'
+ 4632 | constexpr auto mul(E a, const Vec &v) -> accum<AccumTag, Vec::size()>
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4698:16: note: candidate template ignored: couldn't infer template argument 'AccumTag'
+ 4698 | constexpr auto mul(const Vec &v, E a) -> accum<AccumTag, Vec::size()>
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4762:16: note: candidate template ignored: constraints not satisfied [with Vec1 = accum<__accfloat, vector<float, 16>::size()>, Vec2 = aie::vector<float, 16>]
+ 4762 | constexpr auto mul(const Vec1 &v1, const Vec2 &v2)
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4759:11: note: because 'aie::accum<__accfloat, 16>' does not satisfy 'VectorOrOp'
+ 4759 | template <VectorOrOp Vec1, VectorOrOp Vec2>
+      |           ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:244:22: note: because 'detail::is_vector_or_op_v<aie::accum<__accfloat, 16>>' evaluated to false
+  244 | concept VectorOrOp = detail::is_vector_or_op_v<T>;
+      |                      ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4790:16: note: candidate template ignored: constraints not satisfied [with E = accum<__accfloat, vector<float, 16>::size()>, Vec = aie::vector<float, 16>]
+ 4790 | constexpr auto mul(E a, const Vec &v)
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4787:11: note: because 'aie::accum<__accfloat, 16>' does not satisfy 'ElemOrOp'
+ 4787 | template <ElemOrOp E, VectorOrOp Vec>
+      |           ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:208:20: note: because 'detail::is_elem_or_op_v<aie::accum<__accfloat, 16>>' evaluated to false
+  208 | concept ElemOrOp = detail::is_elem_or_op_v<T>;
+      |                    ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4818:16: note: candidate template ignored: constraints not satisfied [with Vec = accum<__accfloat, vector<float, 16>::size()>, E = aie::vector<float, 16>]
+ 4818 | constexpr auto mul(const Vec &v, E a)
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4815:11: note: because 'aie::accum<__accfloat, 16>' does not satisfy 'VectorOrOp'
+ 4815 | template <VectorOrOp Vec, ElemOrOp E>
+      |           ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\concepts.hpp:244:22: note: because 'detail::is_vector_or_op_v<aie::accum<__accfloat, 16>>' evaluated to false
+  244 | concept VectorOrOp = detail::is_vector_or_op_v<T>;
+      |                      ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:7502:6: note: candidate template ignored: constraints not satisfied [with T1 = accum<__accfloat, vector<float, 16>::size()>, T2 = aie::vector<float, 16>]
+ 7502 | auto mul(T1 a, T2 b) requires(detail::is_floating_point_v<T1> &&
+      |      ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:7502:31: note: because 'detail::is_floating_point_v<aie::accum<__accfloat, 16>>' evaluated to false
+ 7502 | auto mul(T1 a, T2 b) requires(detail::is_floating_point_v<T1> &&
+      |                               ^
+In file included from E:\trixdna_test\smart_compiler_fixed\v212_swiglu_mirror\aie_kernels\aie2p\dual_fused_dequant_gemv_silu_mul.cc:36:
+In file included from C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:41:
+In file included from C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail/abs.hpp:63:
+In file included from C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\aie2/abs.hpp:10:
+In file included from C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\aie2\../broadcast.hpp:13:
+In file included from C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\aie2\..\../accum.hpp:30:
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\aie2\..\..\detail/aie2p/accum.hpp:1018:120: warning: 'srs_to_v16int32' is deprecated: Function 'srs_to_v16int32 ()' is deprecated. Please use 'to_v16int32 ()' instead. [-Wdeprecated-declarations]
+ 1018 |                     return [](const accum_base<Class, MinBits, 16> &acc, int shift, bool sign) __aie_inline { return ::srs_to_v16int32(acc, shift, sign);  };
+      |                                                                                                                        ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\aie2\..\..\detail/aie2p/accum.hpp:1018:109: note: while substituting into a lambda expression here
+ 1018 |                     return [](const accum_base<Class, MinBits, 16> &acc, int shift, bool sign) __aie_inline { return ::srs_to_v16int32(acc, shift, sign);  };
+      |                                                                                                             ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\aie2\..\..\detail/aie2p/accum.hpp:635:37: note: in instantiation of function template specialization 'aie::detail::accum_base<aie::detail::AccumClass::Int, 64, 16>::get_srs<int>' requested here
+  635 |             constexpr auto srs_fn = get_srs<T>();
+      |                                     ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\aie2\..\..\detail/aie2p/accum.hpp:666:16: note: in instantiation of function template specialization 'aie::detail::accum_base<aie::detail::AccumClass::Int, 64, 16>::to_vector_sign<int>' requested here
+  666 |         return to_vector_sign<T>(is_signed_v<T>, shift);
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\aie2\..\../accum.hpp:394:36: note: in instantiation of function template specialization 'aie::detail::accum_base<aie::detail::AccumClass::Int, 64, 16>::to_vector<int>' requested here
+  394 |         return base_type::template to_vector<T>(shift);
+      |                                    ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\aie2/shift.hpp:75:56: note: in instantiation of function template specialization 'aie::accum<__acc64, 16>::to_vector<int>' requested here
+   75 |             vector<T, op_elems> tmp = tmp_acc.template to_vector<T>(downshift);
+      |                                                        ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\detail/utils.hpp:603:52: note: in instantiation of function template specialization 'aie::detail::utils::unroll_for_helper<unsigned int, 0, 1, 0, 1>::execute<(lambda at C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\aie2\shift.hpp:73:35)>' requested here
+  603 |     unroll_for_helper<T, Start, End, Start, Step>::execute(std::forward<Fn>(fn));
+      |                                                    ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\..\detail/utils.hpp:625:5: note: in instantiation of function template specialization 'aie::detail::utils::unroll_for<unsigned int, 0U, 1U, 1U, (lambda at C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\aie2\shift.hpp:73:35)>' requested here
+  625 |     unroll_for<unsigned, 0, Times, 1>(std::forward<Fn>(fn));
+      |     ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\aie2/shift.hpp:73:16: note: in instantiation of function template specialization 'aie::detail::utils::unroll_times<1U, (lambda at C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail\aie2\shift.hpp:73:35)>' requested here
+   73 |         utils::unroll_times<iter>([&](auto idx) __aie_inline {
+      |                ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api\detail/shift.hpp:71:53: note: in instantiation of member function 'aie::detail::shift_bits_impl_common<int, 32, 16>::run' requested here
+   71 |         return shift_bits_impl<T, TypeBits, Elems>::run(v, upshift, downshift);
+      |                                                     ^
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:4024:37: note: in instantiation of member function 'aie::detail::shift_bits<int, 32, 16>::run' requested here
+ 4024 |     return detail::shift<T, Elems>::run(v, shift, 0);
+      |                                     ^
+C:\Python313\Lib\site-packages\llvm-aie\lib\clang\21\include\aie2p/aie2p_srs.h:839:3: note: 'srs_to_v16int32' has been explicitly marked deprecated here
+  839 | [[deprecated("Function 'srs_to_v16int32 ()' is deprecated. Please use "
+      |   ^
+1 warning and 3 errors generated.
+None
+Return code:  1
+None
+Traceback (most recent call last):
+  File "E:\trixdna_test\smart_compiler_fixed\m_swiglu_dual_bench.py", line 85, in <module>
+    op_dual.compile()
+    ~~~~~~~~~~~~~~~^^
+  File "E:\trixdna_test/repos_iron_windows\iron\common\base.py", line 95, in compile
+    comp.compile(
+    ~~~~~~~~~~~~^
+        self.context.compilation_rules,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+        dry_run=dry_run,
+        ^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "E:\trixdna_test/repos_iron_windows\iron\common\compilation\base.py", line 220, in compile
+    execute(plan_steps)
+    ~~~~~~~^^^^^^^^^^^^
+  File "E:\trixdna_test/repos_iron_windows\iron\common\compilation\base.py", line 205, in execute
+    raise RuntimeError(f"Command failed: {command}")
+RuntimeError: Command failed: Shell(C:\Python313\Lib\site-packages\llvm-aie\bin\clang.exe -O2 -std=c++20 --target=aie2p-none-unknown-elf -Wno-parentheses -Wno-attributes -Wno-macro-redefined -Wno-empty-body -Wno-missing-template-arg-list-after-template-kw -IC:\Python313\Lib\site-packages\mlir_aie\include -IC:\Python313\Lib\site-packages\mlir_aie\aie_runtime_lib\AIE2P -includeE:\trixdna_test\smart_compiler_fixed\v212_swiglu_mirror\aie_kernels\aie_platform_shim.h -isystem C:\Python313\Lib\site-packages\llvm-aie\include\aie2p-none-unknown-elf\c++\v1 -isystem C:\Python313\Lib\site-packages\llvm-aie\include\c++\v1 -DDIM_K=4096 -DGROUP_SIZE=32 -c E:\trixdna_test\smart_compiler_fixed\v212_swiglu_mirror\aie_kernels\aie2p\dual_fused_dequant_gemv_silu_mul.cc -o E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o)

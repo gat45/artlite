@@ -1,0 +1,40 @@
+[dbg] pdi=1568 xclbin=4576
+[dbg] xclbin parsed
+[dbg] registered
+[dbg] hw_context ok
+[dbg] kernel ok
+[dbg] pdi=209728 xclbin=212736
+[dbg] xclbin parsed
+[dbg] registered
+[dbg] hw_context ok
+[dbg] kernel ok
+[dbg] pdi=5152 xclbin=8160
+[dbg] xclbin parsed
+[dbg] registered
+[dbg] hw_context ok
+[dbg] kernel ok
+artlite-probe
+machine: nitro; AMD Ryzen AI 9 365 w/ Radeon 880M, 20 CPUs
+OS: Windows 10.0.26300; NPU driver 32.0.20101.3760, firmware 1.1.2.64
+NPU: power mode default; host buffers: 4 KB pages (ARTLITE_LARGE_PAGES=1: 2 MB pages where the account holds 'Lock pages in memory')
+
+| | this machine | Strix Halo | Krackan Point | Strix Point |
+|---|---:|---:|---:|---:|
+| array clock, measured (MHz) | 1404 | 1810 | 1808 | 1809 |
+| array clock, 32 cores of MMULs (MHz) | 1397 | 1809 | 1810 | 1808 |
+| dispatch round trip (us) | 124 | 49 | 56 | 94 |
+| DDR read, 1 channel (GB/s) | 9.7 | 13.9 | 14.2 | 11.5 |
+| DDR read, 1 shim: 2 channels | 17.3 | 26.9 | 28.1 | 21.4 |
+| DDR read, 8 shims: 16 channels | 40.7 | 56.8 | 97.8 | 53.2 |
+| DDR read, 8 shims: 1 channel each | 35.8 | 56.4 | 80.1 | 47.3 |
+| DDR write, 16 channels | 27.8 | 57.6 | 87.2 | 39.9 |
+| DDR read 8 + write 8 channels | 40.2 | 76.1 | 88.2 | 53.4 |
+| gather 256 B rows 64 KB apart, 16 channels | 11.4 | 15.6 | 28.6 | 12.5 |
+| gather 512 B rows 64 KB apart | 19.7 | 30.8 | 55.9 | 25.1 |
+| gather 1 KB rows 64 KB apart | 36.6 | 56.6 | 95.6 | 41.9 |
+| gather 256 B rows 64 KB + 256 B apart | 13.7 | 56.9 | 89.6 | 14.0 |
+| write 128 B rows 64 KB + 128 B apart, 16 channels | 4.6 | 57.2 | 73.2 | ? |
+| write 132 B rows 64 KB + 132 B apart | 4.5 | 41.4 | 15.6 | ? |
+| 16-channel read per array cycle (B) | 29.0 | 31.4 | 54.1 | 29.4 |
+
+build: 4e833e88e (1)

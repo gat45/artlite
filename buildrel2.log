@@ -1,0 +1,17 @@
+-- Configuring done (1.1s)
+-- Generating done (0.8s)
+-- Build files have been written to: C:/Users/videl/Desktop/artlite/build
+Warning: NMake does not support parallel builds. Ignoring parallel build command line option.
+[ 22%] Built target nanobind-static-abi3
+[ 56%] Built target artlite_core
+[ 58%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/shim_xrt/hwctx.cpp.obj
+hwctx.cpp
+[ 60%] Linking CXX static library artlite_xrt.lib
+[ 73%] Built target artlite_xrt
+[ 75%] Building CXX object CMakeFiles/_native.dir/source_hash.cpp.obj
+source_hash.cpp
+[ 77%] Linking CXX shared module _native.pyd
+[ 98%] Built target _native
+[100%] Generating C:/Users/videl/Desktop/artlite/src/artlite/py.typed, C:/Users/videl/Desktop/artlite/src/artlite/_native.pyi
+[100%] Built target _native_stub
+BUILD_EXIT=0

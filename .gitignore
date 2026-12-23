@@ -17,3 +17,8 @@ src/artlite/_native.pyi
 src/artlite/py.typed
 /.claude/settings.local.json
 *.pyd
+
+# Clones externes (autres depots)
+/polystrata-src
+/npu-rtx-src
+/ToRc-android

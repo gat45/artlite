@@ -1,0 +1,128 @@
+-- Building for: NMake Makefiles
+-- The CXX compiler identification is MSVC 19.52.37032.0
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: C:/Program Files/Microsoft Visual Studio/18/Insiders/VC/Tools/MSVC/14.52.37025/bin/Hostx64/x64/cl.exe - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+CMake Warning at CMakeLists.txt:10 (message):
+        This CMake file is meant to be executed using 'scikit-build-core':       uv sync        Standalone configures are for the C++ tests only (separate tree, venv active):       cmake -S . -B build-tests -DARTLITE_BUILD_TESTS=ON
+
+
+-- Performing Test ARTLITE_FORMAT_SECURITY
+-- Performing Test ARTLITE_FORMAT_SECURITY - Failed
+-- Found Python: C:/Users/videl/Desktop/artlite-fork/.venv/Scripts/python.exe (found suitable version "3.12.16", minimum required is "3.12") found components: Interpreter Development.Module Development.SABIModule
+-- Configuring done (4.3s)
+-- Generating done (0.1s)
+-- Build files have been written to: C:/Users/videl/Desktop/artlite-fork/build
+Warning: NMake does not support parallel builds. Ignoring parallel build command line option.
+[  1%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/nb_internals.cpp.obj
+nb_internals.cpp
+[  3%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/nb_func.cpp.obj
+nb_func.cpp
+[  5%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/nb_type.cpp.obj
+nb_type.cpp
+[  7%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/nb_enum.cpp.obj
+nb_enum.cpp
+[  9%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/nb_ndarray.cpp.obj
+nb_ndarray.cpp
+[ 11%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/nb_static_property.cpp.obj
+nb_static_property.cpp
+[ 13%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/nb_datetime.cpp.obj
+nb_datetime.cpp
+[ 15%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/common.cpp.obj
+common.cpp
+[ 16%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/error.cpp.obj
+error.cpp
+[ 18%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/trampoline.cpp.obj
+trampoline.cpp
+[ 20%] Building CXX object CMakeFiles/nanobind-static-abi3.dir/.venv/Lib/site-packages/nanobind/src/implicit.cpp.obj
+implicit.cpp
+[ 22%] Linking CXX static library nanobind-static-abi3.lib
+[ 22%] Built target nanobind-static-abi3
+[ 24%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/awq_rows.cpp.obj
+awq_rows.cpp
+[ 26%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/bpe.cpp.obj
+bpe.cpp
+[ 28%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/dequant.cpp.obj
+dequant.cpp
+[ 30%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/engram.cpp.obj
+engram.cpp
+[ 32%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/executable.cpp.obj
+executable.cpp
+[ 33%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/file_reads.cpp.obj
+file_reads.cpp
+[ 35%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/gguf_json.cpp.obj
+gguf_json.cpp
+[ 37%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/memory.cpp.obj
+memory.cpp
+[ 39%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/moe_host.cpp.obj
+moe_host.cpp
+[ 41%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/moe_pool.cpp.obj
+moe_pool.cpp
+[ 43%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/pack_run.cpp.obj
+pack_run.cpp
+[ 45%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/panels.cpp.obj
+panels.cpp
+[ 47%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/paro_rounds.cpp.obj
+paro_rounds.cpp
+[ 49%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/sampling.cpp.obj
+sampling.cpp
+C:\Users\videl\Desktop\artlite-fork\csrc\artlite\sampling.cpp(39): warning C4319: '~' : zéro étendant 'uint32_t' vers 'uint64_t' d'une taille supérieure
+[ 50%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/scratchpad.cpp.obj
+scratchpad.cpp
+[ 52%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/slot_pack.cpp.obj
+slot_pack.cpp
+[ 54%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/tile_pack.cpp.obj
+tile_pack.cpp
+[ 56%] Building CXX object csrc/CMakeFiles/artlite_core.dir/artlite/torch_randn.cpp.obj
+torch_randn.cpp
+[ 56%] Built target artlite_core
+[ 58%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/shim_xrt/device.cpp.obj
+device.cpp
+[ 60%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/shim_xrt/bo.cpp.obj
+bo.cpp
+[ 62%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/shim_xrt/hwctx.cpp.obj
+hwctx.cpp
+[ 64%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/shim_xrt/xclbin.cpp.obj
+xclbin.cpp
+[ 66%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/artlite/kernel_xrt.cpp.obj
+kernel_xrt.cpp
+[ 67%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/artlite/file_io.cpp.obj
+file_io.cpp
+[ 69%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/artlite/profiler.cpp.obj
+profiler.cpp
+[ 71%] Building CXX object csrc/CMakeFiles/artlite_xrt.dir/artlite/turn.cpp.obj
+turn.cpp
+[ 73%] Linking CXX static library artlite_xrt.lib
+[ 73%] Built target artlite_xrt
+[ 75%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/module.cpp.obj
+module.cpp
+[ 77%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/device.cpp.obj
+device.cpp
+[ 79%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/dispatch.cpp.obj
+dispatch.cpp
+[ 81%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/scratchpad.cpp.obj
+scratchpad.cpp
+[ 83%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/profiler.cpp.obj
+profiler.cpp
+[ 84%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/gguf.cpp.obj
+gguf.cpp
+[ 86%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/sampling.cpp.obj
+sampling.cpp
+[ 88%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/pack.cpp.obj
+pack.cpp
+[ 90%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/moe.cpp.obj
+moe.cpp
+[ 92%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/text.cpp.obj
+text.cpp
+[ 94%] Building CXX object CMakeFiles/_native.dir/csrc/bindings/errors.cpp.obj
+errors.cpp
+[ 96%] Building CXX object CMakeFiles/_native.dir/source_hash.cpp.obj
+source_hash.cpp
+[ 98%] Linking CXX shared module _native.pyd
+[ 98%] Built target _native
+[100%] Generating C:/Users/videl/Desktop/artlite-fork/src/artlite/py.typed, C:/Users/videl/Desktop/artlite-fork/src/artlite/_native.pyi
+[100%] Built target _native_stub
+        1 fichier(s) copi�(s).
+BUILD_EXIT=0

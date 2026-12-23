@@ -281,7 +281,13 @@ def qwen_mtp_of(model: str, quant: str = "") -> str | None:
         root, repo = os.path.dirname(os.path.dirname(d)), re.sub(r"-PARO(-[\w.]+)?$", "", os.path.basename(d)) + "-GGUF"
     else:
         root, repo = os.path.dirname(os.path.dirname(d)), os.path.basename(d)
-    others = sorted(os.path.join(root, org, repo) for org in os.listdir(root) if os.path.isdir(os.path.join(root, org, repo)))
+    def _names(p: str) -> list[str]:
+        try:
+            return os.listdir(p)
+        except OSError:
+            return []
+
+    others = sorted(os.path.join(root, org, repo) for org in _names(root) if os.path.isdir(os.path.join(root, org, repo)))
 
     def rank(f: str) -> int:
         return next((i for i, q in enumerate(MTP_QUANTS) if f.endswith(f"-{q}.gguf")), len(MTP_QUANTS))
@@ -300,9 +306,15 @@ def _drafter_of(model: str, kind: str) -> str | None:
     d = os.path.dirname(os.path.abspath(model)) if model.endswith(".gguf") else os.path.abspath(model)
     root, repo = os.path.dirname(os.path.dirname(d)), os.path.basename(d).removesuffix("-GGUF")
     repo = re.sub(r"-PARO(-[\w.]+)?$", "", repo)
-    for org in sorted(os.listdir(root)):
+    def _names(p: str) -> list[str]:
+        try:
+            return os.listdir(p)
+        except OSError:
+            return []
+
+    for org in sorted(_names(root)):
         o = os.path.join(root, org)
-        for name in sorted(os.listdir(o)) if os.path.isdir(o) else ():
+        for name in sorted(_names(o)) if os.path.isdir(o) else ():
             x = os.path.join(o, name)
             if re.fullmatch(re.escape(repo) + f"-{kind}-GGUF", name) and os.path.isdir(x):
                 files = sorted(f for f in os.listdir(x) if f.endswith("-Q4_K_M.gguf"))

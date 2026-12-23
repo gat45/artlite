@@ -1,0 +1,12 @@
+Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-Q8PLE-00001-of-00002.gguf (Qwen4): 36 prompt tokens; loaded in 50.5 s: 4.96 GB of weights (32 of 256 experts a layer), 51 MB of KV cache (4096 positions), 126 MB of GDN states, drafter Qwen4-35B-A3B-OBLITERATED-UD-IQ4_XS-Q8PLE-00001-of-00002.gguf; 8.8 GB of RAM, 8.8 at most
+1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 1
+
+prompt: 36 tokens in 4.71 s (7.6 tokens/s); generation: 48 tokens in 7.22 s (6.65 tokens/s): 16 dispatches of 424.6 ms, 5.0 ms of host inputs each; 32 draft tokens (10.24 ms each), 31 accepted; experts in 32 slots of 256 (direct reads): decode 74.8% of 11438 uses resident, 2879 packed in 5.08 s; prefill 1741 staged and 1935 into slots in 4.36 s, waited for 4.23 s; the MTP block's experts in 32 slots of 256: decode 61.9% of 499 uses resident, 190 packed in 0.08 s
+pool 0: 1 layers, 35 steps, 499 expert uses
+pool 0: saved initial resident state of 1 layers
+pool 0: served records 35, misses 190
+pool 1: 40 layers, 16 steps, 11438 expert uses
+pool 1: saved initial resident state of 40 layers
+pool 1: served records 640, misses 2879
+route pool 0: 40 routes of 256 experts
+saved qwen4_trace.npz

@@ -1,0 +1,17 @@
+layer 0: image 0.50 GB in 0.0s
+layer 0: packed in 0.4s
+layer 0: experts compiled in 5.0s
+layer 0: experts 12 chunks (20.6 ms) IQ4_XS gu cos=0.9998706 nan=0 rel=1.61e-02; Q4_K down cos=0.9999459 nan=0 rel=1.04e-02
+Traceback (most recent call last):
+  File "C:\Users\videl\Desktop\artlite-fork\qwen4_moe_acc.py", line 188, in <module>
+    main()
+  File "C:\Users\videl\Desktop\artlite-fork\qwen4_moe_acc.py", line 175, in main
+    results[L]["shared"] = run_shared(g, img, W, L)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\videl\Desktop\artlite-fork\qwen4_moe_acc.py", line 130, in run_shared
+    wn = np.asarray(g.tensor(b + "post_attention_norm.weight").dequantize(), np.float64).reshape(-1)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\videl\Desktop\artlite-fork\src\artlite\gguf_model.py", line 608, in tensor
+    dims, qtype, off, nbytes = self.tensor_info[name]
+                               ~~~~~~~~~~~~~~~~^^^^^^
+KeyError: 'blk.0.post_attention_norm.weight'

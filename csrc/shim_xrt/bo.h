@@ -56,6 +56,9 @@ large_pages_state large_pages();
 // alone lies in a shared region or, when large, in a dedicated one (device::take).
 struct region {
   explicit region(size_t size);
+  // A non-owned region over external host memory (a shared mapping, Vulkan host-visible memory, ...): the caller keeps
+  // it alive; the NPU reaches it as one XRT user-memory buffer.
+  region(void* external_host, size_t size);
   ~region();
   region(const region&) = delete;
   region& operator=(const region&) = delete;
@@ -67,6 +70,7 @@ struct region {
   void* host;
   size_t size;
   size_t used = 0;  // (shared regions: the bytes handed out)
+  bool owned = true;  // (false: external host memory, not freed here)
   std::mutex lock;  // (xrt: dispatches of several threads)
   std::unique_ptr<xrt::hw_context> hold;  // (the context the XRT buffer was made in: it must outlive it)
   std::unique_ptr<xrt::bo> xrt;

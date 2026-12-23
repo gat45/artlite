@@ -1,0 +1,63 @@
+Using CPython 3.12.16
+Creating virtual environment at: .venv
+Activate with: .venv\Scripts\activate
+Resolved 73 packages in 1.19s
+   Building artlite @ file:///C:/Users/videl/Desktop/artlite
+Downloading llvm-aie (403.6MiB)
+Downloading mlir-aie (158.6MiB)
+ Downloaded mlir-aie
+ Downloaded llvm-aie
+      Built artlite @ file:///C:/Users/videl/Desktop/artlite
+Prepared 4 packages in 1m 22s
+Installed 50 packages in 2.41s
+ + annotated-doc==0.0.5
+ + annotated-types==0.8.0
+ + anyio==4.14.2
+ + artlite==0.1.0 (from file:///C:/Users/videl/Desktop/artlite)
+ + awkward==2.14.0
+ + awkward-cpp==57
+ + certifi==2026.11.20
+ + cffi==2.1.1
+ + charset-normalizer==3.4.7
+ + click==8.5.0
+ + cloudpickle==3.1.2
+ + colorama==0.4.6
+ + fastapi==0.143.3
+ + fsspec==2026.9.0
+ + gguf==0.19.0
+ + gigatoken==0.10.0
+ + h11==0.16.0
+ + httpcore==1.0.9
+ + httpx==0.28.1
+ + idna==3.20
+ + jinja2==3.1.6
+ + llguidance==1.9.1
+ + llvm-aie==22.0.0.2026121001+ec00ccf6
+ + markdown-it-py==4.2.0
+ + markupsafe==3.0.3
+ + mdurl==0.1.2
+ + miniaudio==1.71
+ + ml-dtypes==0.7.0
+ + mlir-aie==1.5.1.dev71+gfdd9578
+ + numpy==2.5.5
+ + opentelemetry-api==1.45.3
+ + packaging==26.2
+ + pillow==13.0.0
+ + pycparser==3.12
+ + pydantic==2.13.5
+ + pydantic-core==2.46.5
+ + pygments==2.20.0
+ + python-multipart==0.0.32
+ + pyyaml==6.0.3
+ + requests==2.34.2
+ + rich==15.0.0
+ + shellingham==1.5.4
+ + starlette==1.8.0
+ + tqdm==4.68.4
+ + typer==0.27.2
+ + typing-extensions==4.15.0
+ + typing-inspection==0.4.4
+ + urllib3==2.8.0
+ + uvicorn==0.54.0
+ + websockets==17.3
+SYNC_EXIT=0

@@ -1,0 +1,12 @@
+RTX: 7.93 GiB total, 6.78 GiB free
+L0: 4 experts dequant+upload: 36.4 ms
+L0: experts 0..3 vs Host rel_max 5.174e-07
+L0: trace 16 steps, 51 experts used; F32 upload 0.64 GB in 0.4s; VRAM free 6.14 GiB
+L0: 16 steps avg 1.47 ms/step (min 1.01, max 2.28); routed F32 ~266.6 MB/step; effective 181 GB/s
+L0: step 0 vs NumPy fp32 rel_max 3.275e-07 (max |y| 0.0071)
+L0: residency {'slots': 51, 'vram_gib': 0.598, 'max_vram_gib': 0.64765625}
+L39: trace 16 steps, 82 experts used; F32 upload 1.03 GB in 0.7s; VRAM free 5.77 GiB
+L39: 16 steps avg 1.49 ms/step (min 1.15, max 2.48); routed F32 ~247.7 MB/step; effective 166 GB/s
+L39: step 0 vs NumPy fp32 rel_max 4.686e-07 (max |y| 0.0046)
+L39: residency {'slots': 82, 'vram_gib': 0.961, 'max_vram_gib': 1.0109375}
+SUMMARY {0: {'ms_step': 1.469, 'rel_max': '3.28e-07'}, 39: {'ms_step': 1.491, 'rel_max': '4.69e-07'}}

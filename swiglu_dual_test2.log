@@ -1,0 +1,53 @@
+[06:17:35] [METRICS none] indisponible: Expecting value: line 1 column 1 (char 0)
+[06:17:35 SWGLU] miroir swiglu : M_OUTPUT_MAX 768 (économie 13.3 KB .bss)
+[AIECC-RESOLVE] Using: C:\Python313\Lib\site-packages\mlir_aie\bin\aiecc.exe (size=109754880)
+[AIECC-RESOLVE] Using: C:\Python313\Lib\site-packages\mlir_aie\bin\aiecc.exe (size=109754880)
+[AIECC-RUN] command=['C:\\Python313\\Lib\\site-packages\\llvm-aie\\bin\\clang.exe', '-O2', '-std=c++20', '--target=aie2p-none-unknown-elf', '-Wno-parentheses', '-Wno-attributes', '-Wno-macro-redefined', '-Wno-empty-body', '-Wno-missing-template-arg-list-after-template-kw', '-IC:\\Python313\\Lib\\site-packages\\mlir_aie\\include', '-IC:\\Python313\\Lib\\site-packages\\mlir_aie\\aie_runtime_lib\\AIE2P', '-includeE:\\trixdna_test\\smart_compiler_fixed\\v212_swiglu_mirror\\aie_kernels\\aie_platform_shim.h', '-isystem', 'C:\\Python313\\Lib\\site-packages\\llvm-aie\\include\\aie2p-none-unknown-elf\\c++\\v1', '-isystem', 'C:\\Python313\\Lib\\site-packages\\llvm-aie\\include\\c++\\v1', '-DDIM_K=4096', '-DGROUP_SIZE=32', '-c', 'E:\\trixdna_test\\smart_compiler_fixed\\v212_swiglu_mirror\\aie_kernels\\aie2p\\dual_fused_dequant_gemv_silu_mul.cc', '-o', 'E:\\trixdna_test\\smart_compiler_fixed\\build_swiglu_dual\\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o']
+E:\trixdna_test\smart_compiler_fixed\v212_swiglu_mirror\aie_kernels\aie2p\dual_fused_dequant_gemv_silu_mul.cc:223:51: error: no member named 'to_vector' in 'aie::vector<__bf16, 16>'
+  223 |         aie::vector<float, 16> left_f  = left_val.to_vector<float>();
+      |                                          ~~~~~~~~ ^
+E:\trixdna_test\smart_compiler_fixed\v212_swiglu_mirror\aie_kernels\aie2p\dual_fused_dequant_gemv_silu_mul.cc:223:66: error: expected '(' for function-style cast or type construction
+  223 |         aie::vector<float, 16> left_f  = left_val.to_vector<float>();
+      |                                                             ~~~~~^
+E:\trixdna_test\smart_compiler_fixed\v212_swiglu_mirror\aie_kernels\aie2p\dual_fused_dequant_gemv_silu_mul.cc:223:68: error: expected expression
+  223 |         aie::vector<float, 16> left_f  = left_val.to_vector<float>();
+      |                                                                    ^
+E:\trixdna_test\smart_compiler_fixed\v212_swiglu_mirror\aie_kernels\aie2p\dual_fused_dequant_gemv_silu_mul.cc:224:52: error: no member named 'to_vector' in 'aie::vector<__bf16, 16>'
+  224 |         aie::vector<float, 16> right_f = right_val.to_vector<float>();
+      |                                          ~~~~~~~~~ ^
+E:\trixdna_test\smart_compiler_fixed\v212_swiglu_mirror\aie_kernels\aie2p\dual_fused_dequant_gemv_silu_mul.cc:224:67: error: expected '(' for function-style cast or type construction
+  224 |         aie::vector<float, 16> right_f = right_val.to_vector<float>();
+      |                                                              ~~~~~^
+E:\trixdna_test\smart_compiler_fixed\v212_swiglu_mirror\aie_kernels\aie2p\dual_fused_dequant_gemv_silu_mul.cc:224:69: error: expected expression
+  224 |         aie::vector<float, 16> right_f = right_val.to_vector<float>();
+      |                                                                     ^
+E:\trixdna_test\smart_compiler_fixed\v212_swiglu_mirror\aie_kernels\aie2p\dual_fused_dequant_gemv_silu_mul.cc:226:28: error: no matching function for call to 'tanh'
+  226 |         auto tanh_half_x = aie::tanh<float>(half_x);
+      |                            ^~~~~~~~~~~~~~~~
+C:\Python313\Lib\site-packages\mlir_aie\include\aie_api/aie.hpp:7735:6: note: candidate template ignored: could not match 'vector' against 'aie::accum'
+ 7735 | auto tanh(const vector<float, Elems> &v) -> vector<TR, Elems>
+      |      ^
+7 errors generated.
+None
+Return code:  1
+None
+Traceback (most recent call last):
+  File "E:\trixdna_test\smart_compiler_fixed\m_swiglu_dual_bench.py", line 85, in <module>
+    op_dual.compile()
+    ~~~~~~~~~~~~~~~^^
+  File "E:\trixdna_test/repos_iron_windows\iron\common\base.py", line 95, in compile
+    comp.compile(
+    ~~~~~~~~~~~~^
+        self.context.compilation_rules,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+        dry_run=dry_run,
+        ^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "E:\trixdna_test/repos_iron_windows\iron\common\compilation\base.py", line 220, in compile
+    execute(plan_steps)
+    ~~~~~~~^^^^^^^^^^^^
+  File "E:\trixdna_test/repos_iron_windows\iron\common\compilation\base.py", line 205, in execute
+    raise RuntimeError(f"Command failed: {command}")
+RuntimeError: Command failed: Shell(C:\Python313\Lib\site-packages\llvm-aie\bin\clang.exe -O2 -std=c++20 --target=aie2p-none-unknown-elf -Wno-parentheses -Wno-attributes -Wno-macro-redefined -Wno-empty-body -Wno-missing-template-arg-list-after-template-kw -IC:\Python313\Lib\site-packages\mlir_aie\include -IC:\Python313\Lib\site-packages\mlir_aie\aie_runtime_lib\AIE2P -includeE:\trixdna_test\smart_compiler_fixed\v212_swiglu_mirror\aie_kernels\aie_platform_shim.h -isystem C:\Python313\Lib\site-packages\llvm-aie\include\aie2p-none-unknown-elf\c++\v1 -isystem C:\Python313\Lib\site-packages\llvm-aie\include\c++\v1 -DDIM_K=4096 -DGROUP_SIZE=32 -c E:\trixdna_test\smart_compiler_fixed\v212_swiglu_mirror\aie_kernels\aie2p\dual_fused_dequant_gemv_silu_mul.cc -o E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o)

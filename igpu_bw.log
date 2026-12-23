@@ -1,0 +1,3 @@
+iGPU buffer copy 128 MiB: 64.0 GB/s (read+write)
+iGPU H2D write 16 MiB: 27.6 GB/s; D2H read 16 MiB: 24.8 GB/s
+iGPU read-only stream 128 MiB: 64.2 GB/s

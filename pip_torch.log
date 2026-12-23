@@ -1,0 +1,17 @@
+Resolved 10 packages in 1.43s
+Downloading sympy (6.0MiB)
+Downloading setuptools (1.2MiB)
+Downloading torch (125.9MiB)
+Downloading networkx (2.0MiB)
+ Downloaded setuptools
+ Downloaded networkx
+ Downloaded sympy
+ Downloaded torch
+Prepared 6 packages in 1m 27s
+Installed 6 packages in 8.72s
+ + filelock==4.6.1
+ + mpmath==1.3.0
+ + networkx==3.7
+ + setuptools==78.1.0
+ + sympy==1.14.0
+ + torch==2.16.0+cpu

@@ -1,0 +1,6 @@
+parent: expert bytes in shared mapping, sha=a4cda9df9be0dc5d
+child stdout: PADDR=0x13000 OUTPUT=b50079b0075879b0a46f79b0b475b186ce7979b0efaa79b03a6379b0e54079b0 INPUTHASH=a4cda9df9be0dc5d
+child stderr: 
+parent normal NPU output[:64]: b50079b0075879b0a46f79b0b475b186ce7979b0efaa79b03a6379b0e54079b0
+child  NPU output[:64]: b50079b0075879b0a46f79b0b475b186ce7979b0efaa79b03a6379b0e54079b0
+OK: cross-process shared mapping read directly by NPU kernel, bit-identical

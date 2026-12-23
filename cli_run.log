@@ -1,0 +1,16 @@
+NPU power mode: default -> performance (xrt-smi)
+[dbg] pdi=368 xclbin=3376
+[dbg] xclbin parsed
+[dbg] registered
+[dbg] hw_context ok
+[dbg] kernel ok
+[dbg] pdi=1072368 xclbin=1075376
+[dbg] xclbin parsed
+[dbg] registered
+[dbg] hw_context ok
+[dbg] kernel ok
+artlite: the prefill's GEMMs run unthrottled on this machine: unpaced (no class faster paced; the closest, qkv.planar: 0.98 of level 0's time)
+Qwen3.5-0.8B-IQ4_NL.gguf (Qwen3.5): 19 prompt tokens; loaded in 141.3 s: 0.51 GB of weights, 31 MB of KV cache (4096 positions), 19 MB of GDN states; 1.4 GB of RAM, 1.5 at most
+Hello! I'm ready to help you with anything you need.
+
+prompt: 19 tokens in 0.04 s (472.1 tokens/s); generation: 14 tokens in 0.19 s (75.12 tokens/s): 13 dispatches of 13.6 ms, 0.1 ms of host inputs each; 5 context draft tokens, 0 accepted

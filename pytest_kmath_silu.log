@@ -1,0 +1,16 @@
+.....                                                                    [100%]
+============================== warnings summary ===============================
+.venv\Lib\site-packages\anyio\pytest_plugin.py:14
+  C:\Users\videl\Desktop\artlite-fork\.venv\Lib\site-packages\anyio\pytest_plugin.py:14: PytestRemovedIn10Warning: _pytest.python.CallSpec2 has been renamed to CallSpec.
+  The CallSpec2 alias will be removed in pytest 10.
+  Update imports to use CallSpec instead.
+  See https://docs.pytest.org/en/stable/deprecations.html#callspec2-renamed
+    from _pytest.python import CallSpec2
+
+tests/operators/test_kmath.py::test_kmath[silu_tanh]
+  C:\Users\videl\Desktop\artlite-fork\tests\operators\kmath_sim.py:52: RuntimeWarning: invalid value encountered in multiply
+    return _f32(_ftz(np.asarray(a, np.float64) * np.asarray(b, np.float64)))
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+artlite.parallel_compile: 4 design(s) of the selected tests compiled in the background (ARTLITE_COMPILE_JOBS=20; 0 failed)
+5 passed, 55 deselected, 2 warnings in 12.83s

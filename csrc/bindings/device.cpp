@@ -264,6 +264,15 @@ void bind_device(nb::module_& m) {
           "A zeroed host buffer in this process's memory (2 MB pages faulted in by several threads, pinned by the "
           "driver): for large buffers (16 GB: ~0.3 s, a driver's BO 1.7 s). Like alloc_host_buffer otherwise.")
       .def(
+          "wrap_host_buffer",
+          [](shim_xdna::device& self, uint64_t ptr, size_t size) {
+            auto r = std::make_shared<shim_xdna::region>(reinterpret_cast<void*>(static_cast<uintptr_t>(ptr)), size);
+            return std::make_unique<shim_xdna::bo>(self, size, std::move(r), 0);
+          },
+          "ptr"_a, "size"_a, nb::keep_alive<0, 1>(),
+          "An NPU-visible data buffer over external host memory at ptr (page-aligned, size bytes): no copy, the caller "
+          "keeps the memory alive. The NPU reads/writes it through XRT's user-memory buffer (xrt::ext::bo).")
+      .def(
           "alloc_insts_buffer",
           [](shim_xdna::device& self, size_t size) {
             return self.alloc_bo(size, static_cast<uint32_t>(XRT_BO_FLAGS_CACHEABLE));

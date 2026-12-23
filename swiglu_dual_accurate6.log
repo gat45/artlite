@@ -1,0 +1,151 @@
+[06:58:54] [METRICS none] indisponible: Expecting value: line 1 column 1 (char 0)
+[06:58:54 SWGLU] miroir swiglu : M_OUTPUT_MAX 768 (économie 13.3 KB .bss)
+[AIECC-RESOLVE] Using: C:\Python313\Lib\site-packages\mlir_aie\bin\aiecc.exe (size=109754880)
+[AIECC-RESOLVE] Using: C:\Python313\Lib\site-packages\mlir_aie\bin\aiecc.exe (size=109754880)
+[AIECC-RUN] command=['C:\\Python313\\Lib\\site-packages\\llvm-aie\\bin\\clang.exe', '-O2', '-std=c++20', '--target=aie2p-none-unknown-elf', '-Wno-parentheses', '-Wno-attributes', '-Wno-macro-redefined', '-Wno-empty-body', '-Wno-missing-template-arg-list-after-template-kw', '-IC:\\Python313\\Lib\\site-packages\\mlir_aie\\include', '-IC:\\Python313\\Lib\\site-packages\\mlir_aie\\aie_runtime_lib\\AIE2P', '-includeE:\\trixdna_test\\smart_compiler_fixed\\v212_swiglu_mirror\\aie_kernels\\aie_platform_shim.h', '-isystem', 'C:\\Python313\\Lib\\site-packages\\llvm-aie\\include\\aie2p-none-unknown-elf\\c++\\v1', '-isystem', 'C:\\Python313\\Lib\\site-packages\\llvm-aie\\include\\c++\\v1', '-DDIM_K=4096', '-DGROUP_SIZE=32', '-c', 'E:\\trixdna_test\\smart_compiler_fixed\\v212_swiglu_mirror\\aie_kernels\\aie2p\\dual_fused_dequant_gemv_silu_mul.cc', '-o', 'E:\\trixdna_test\\smart_compiler_fixed\\build_swiglu_dual\\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o']
+[AIECC-RUN] command=['C:\\Python313\\Lib\\site-packages\\mlir_aie\\bin\\aiecc.exe', '-v', '-j1', '--no-compile-host', '--no-xchesscc', '--no-xbridge', '--peano', 'C:\\Python313\\Lib\\site-packages\\llvm-aie', '--dynamic-objFifos', '--aie-generate-xclbin', '--xclbin-name=E:\\trixdna_test\\smart_compiler_fixed\\build_swiglu_dual\\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.xclbin', '--xclbin-kernel-name=MLIR_AIE', 'E:\\trixdna_test\\smart_compiler_fixed\\build_swiglu_dual\\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir']
+Successfully parsed input file: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir
+Using temporary directory: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj
+Starting AIE compilation in directory: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj
+  Device 'main' with 8 core(s)
+Found 1 AIE device(s)
+Detected target architecture for device main: AIE2p
+Detected AIE target: AIE2p
+Running resource allocation pipeline in-memory (alloc-scheme=)
+Resource allocation pipeline completed successfully
+Wrote module with addresses to: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\input_with_addresses.mlir
+Running routing pipeline in-memory
+Routing pipeline completed successfully
+
+Processing device: main
+Compiling 8 core(s) sequentially
+Compiling core (0, 2)
+Running LLVM lowering pipeline in-memory for core (0, 2)
+LLVM lowering pipeline completed successfully for core (0, 2)
+Generated LLVM IR: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_2.ll
+Generated linker script: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_2.ld.script
+Discovered Peano installation: C:\Python313\Lib\site-packages\llvm-aie
+C:\Python313\Lib\site-packages\llvm-aie\bin\opt --passes=default<O1> -inline-threshold=10 -S dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_2.peanohack.ll -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_2.opt.ll
+C:\Python313\Lib\site-packages\llvm-aie\bin\llc dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_2.opt.ll -O2 --march=aie2p --function-sections --filetype=obj -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_2.o
+Copied external object: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o -> dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o
+C:\Python313\Lib\site-packages\llvm-aie\bin\clang -O2 --target=aie2p-none-unknown-elf -fuse-ld=C:\Python313\Lib\site-packages\llvm-aie\bin\ld.lld dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_2.o -Wl,--gc-sections -Wl,--orphan-handling=error -Wl,-T,E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_2.ld.script -o E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_2.elf
+Generated ELF: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_2.elf
+Compiling core (0, 3)
+Running LLVM lowering pipeline in-memory for core (0, 3)
+LLVM lowering pipeline completed successfully for core (0, 3)
+Generated LLVM IR: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_3.ll
+Generated linker script: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_3.ld.script
+C:\Python313\Lib\site-packages\llvm-aie\bin\opt --passes=default<O1> -inline-threshold=10 -S dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_3.peanohack.ll -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_3.opt.ll
+C:\Python313\Lib\site-packages\llvm-aie\bin\llc dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_3.opt.ll -O2 --march=aie2p --function-sections --filetype=obj -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_3.o
+Copied external object: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o -> dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o
+C:\Python313\Lib\site-packages\llvm-aie\bin\clang -O2 --target=aie2p-none-unknown-elf -fuse-ld=C:\Python313\Lib\site-packages\llvm-aie\bin\ld.lld dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_3.o -Wl,--gc-sections -Wl,--orphan-handling=error -Wl,-T,E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_3.ld.script -o E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_3.elf
+Generated ELF: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_3.elf
+Compiling core (0, 4)
+Running LLVM lowering pipeline in-memory for core (0, 4)
+LLVM lowering pipeline completed successfully for core (0, 4)
+Generated LLVM IR: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_4.ll
+Generated linker script: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_4.ld.script
+C:\Python313\Lib\site-packages\llvm-aie\bin\opt --passes=default<O1> -inline-threshold=10 -S dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_4.peanohack.ll -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_4.opt.ll
+C:\Python313\Lib\site-packages\llvm-aie\bin\llc dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_4.opt.ll -O2 --march=aie2p --function-sections --filetype=obj -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_4.o
+Copied external object: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o -> dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o
+C:\Python313\Lib\site-packages\llvm-aie\bin\clang -O2 --target=aie2p-none-unknown-elf -fuse-ld=C:\Python313\Lib\site-packages\llvm-aie\bin\ld.lld dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_4.o -Wl,--gc-sections -Wl,--orphan-handling=error -Wl,-T,E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_4.ld.script -o E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_4.elf
+Generated ELF: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_4.elf
+Compiling core (0, 5)
+Running LLVM lowering pipeline in-memory for core (0, 5)
+LLVM lowering pipeline completed successfully for core (0, 5)
+Generated LLVM IR: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_5.ll
+Generated linker script: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_5.ld.script
+C:\Python313\Lib\site-packages\llvm-aie\bin\opt --passes=default<O1> -inline-threshold=10 -S dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_5.peanohack.ll -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_5.opt.ll
+C:\Python313\Lib\site-packages\llvm-aie\bin\llc dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_5.opt.ll -O2 --march=aie2p --function-sections --filetype=obj -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_5.o
+Copied external object: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o -> dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o
+C:\Python313\Lib\site-packages\llvm-aie\bin\clang -O2 --target=aie2p-none-unknown-elf -fuse-ld=C:\Python313\Lib\site-packages\llvm-aie\bin\ld.lld dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_5.o -Wl,--gc-sections -Wl,--orphan-handling=error -Wl,-T,E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_5.ld.script -o E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_5.elf
+Generated ELF: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_0_5.elf
+Compiling core (1, 2)
+Running LLVM lowering pipeline in-memory for core (1, 2)
+LLVM lowering pipeline completed successfully for core (1, 2)
+Generated LLVM IR: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_2.ll
+Generated linker script: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_2.ld.script
+C:\Python313\Lib\site-packages\llvm-aie\bin\opt --passes=default<O1> -inline-threshold=10 -S dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_2.peanohack.ll -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_2.opt.ll
+C:\Python313\Lib\site-packages\llvm-aie\bin\llc dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_2.opt.ll -O2 --march=aie2p --function-sections --filetype=obj -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_2.o
+Copied external object: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o -> dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o
+C:\Python313\Lib\site-packages\llvm-aie\bin\clang -O2 --target=aie2p-none-unknown-elf -fuse-ld=C:\Python313\Lib\site-packages\llvm-aie\bin\ld.lld dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_2.o -Wl,--gc-sections -Wl,--orphan-handling=error -Wl,-T,E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_2.ld.script -o E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_2.elf
+Generated ELF: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_2.elf
+Compiling core (1, 3)
+Running LLVM lowering pipeline in-memory for core (1, 3)
+LLVM lowering pipeline completed successfully for core (1, 3)
+Generated LLVM IR: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_3.ll
+Generated linker script: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_3.ld.script
+C:\Python313\Lib\site-packages\llvm-aie\bin\opt --passes=default<O1> -inline-threshold=10 -S dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_3.peanohack.ll -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_3.opt.ll
+C:\Python313\Lib\site-packages\llvm-aie\bin\llc dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_3.opt.ll -O2 --march=aie2p --function-sections --filetype=obj -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_3.o
+Copied external object: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o -> dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o
+C:\Python313\Lib\site-packages\llvm-aie\bin\clang -O2 --target=aie2p-none-unknown-elf -fuse-ld=C:\Python313\Lib\site-packages\llvm-aie\bin\ld.lld dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_3.o -Wl,--gc-sections -Wl,--orphan-handling=error -Wl,-T,E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_3.ld.script -o E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_3.elf
+Generated ELF: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_3.elf
+Compiling core (1, 4)
+Running LLVM lowering pipeline in-memory for core (1, 4)
+LLVM lowering pipeline completed successfully for core (1, 4)
+Generated LLVM IR: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_4.ll
+Generated linker script: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_4.ld.script
+C:\Python313\Lib\site-packages\llvm-aie\bin\opt --passes=default<O1> -inline-threshold=10 -S dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_4.peanohack.ll -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_4.opt.ll
+C:\Python313\Lib\site-packages\llvm-aie\bin\llc dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_4.opt.ll -O2 --march=aie2p --function-sections --filetype=obj -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_4.o
+Copied external object: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o -> dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o
+C:\Python313\Lib\site-packages\llvm-aie\bin\clang -O2 --target=aie2p-none-unknown-elf -fuse-ld=C:\Python313\Lib\site-packages\llvm-aie\bin\ld.lld dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_4.o -Wl,--gc-sections -Wl,--orphan-handling=error -Wl,-T,E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_4.ld.script -o E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_4.elf
+Generated ELF: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_4.elf
+Compiling core (1, 5)
+Running LLVM lowering pipeline in-memory for core (1, 5)
+LLVM lowering pipeline completed successfully for core (1, 5)
+Generated LLVM IR: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_5.ll
+Generated linker script: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_5.ld.script
+C:\Python313\Lib\site-packages\llvm-aie\bin\opt --passes=default<O1> -inline-threshold=10 -S dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_5.peanohack.ll -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_5.opt.ll
+C:\Python313\Lib\site-packages\llvm-aie\bin\llc dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_5.opt.ll -O2 --march=aie2p --function-sections --filetype=obj -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_5.o
+Copied external object: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o -> dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o
+C:\Python313\Lib\site-packages\llvm-aie\bin\clang -O2 --target=aie2p-none-unknown-elf -fuse-ld=C:\Python313\Lib\site-packages\llvm-aie\bin\ld.lld dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_5.o -Wl,--gc-sections -Wl,--orphan-handling=error -Wl,-T,E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_5.ld.script -o E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_5.elf
+Generated ELF: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_core_1_5.elf
+Updating module with ELF paths for device: main
+Generating CDO artifacts for device: main
+Generated JSON metadata files in: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj
+Generated CDO files in: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj
+C:\Python313\Lib\site-packages\mlir_aie\bin\bootgen.exe -arch versal -image dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_design.bif -o dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main.pdi -w
+
+
+****** Bootgen v2023.2
+  **** Build date : Mar 31 2026-05:09:04
+    ** Copyright 1986-2022 Xilinx, Inc. All Rights Reserved.
+    ** Copyright 2022-2023 Advanced Micro Devices, Inc. All Rights Reserved.
+
+
+[INFO]   : Bootimage generated successfully
+
+Generated PDI: dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main.pdi
+Generating xclbin for device: main
+C:\Xilinx\XRT\xclbinutil.exe --add-replace-section MEM_TOPOLOGY:JSON:dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_mem_topology.json --add-kernel dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_kernels.json --add-replace-section AIE_PARTITION:JSON:dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_aie_partition.json --force --output E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.xclbin
+XRT Build Version: 2.21.0 (HEAD)
+       Build Date: 2026-02-23 13:36:06
+          Hash ID: 4eb1f4392a012b4e6eca759762389c612537f7c7
+Creating a default 'in-memory' xclbin image.
+
+Section: 'MEM_TOPOLOGY'(6) was successfully added.
+Size   : 88 bytes
+Format : JSON
+File   : 'dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_mem_topology.json'
+
+Section: 'AIE_PARTITION'(32) was successfully added.
+Size   : 71192 bytes
+Format : JSON
+File   : 'dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj\main_aie_partition.json'
+Info: Embedded Metadata section is missing project.platform.device.core element, adding it.
+Successfully wrote (77231 bytes) to the output file: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.xclbin
+Leaving xclbinutil.
+Generated xclbin: E:\trixdna_test\smart_compiler_fixed\build_swiglu_dual\dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.xclbin
+Compilation completed successfully
+[06:59:04 SWGLU] BUILD dual : 9.3s → ['dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.bin', 'dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir', 'dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.mlir.prj', 'dual_fused_dequant_gemv_silu_mul_12288x4096_1tsi_768tso_8col_g32.xclbin', 'dual_fused_dequant_gemv_silu_mul_4096k_g32_m768.o']
+[AIECC-RESOLVE] Using: C:\Python313\Lib\site-packages\mlir_aie\bin\aiecc.exe (size=109754880)
+[AIECC-RESOLVE] Using: C:\Python313\Lib\site-packages\mlir_aie\bin\aiecc.exe (size=109754880)
+[06:59:04 SWGLU] BUILD gate ref : 0.0s → ['fused_dequant_gemv.o', 'fused_dequant_gemv_12288x4096_1tsi_768tso_8col_g32.bin', 'fused_dequant_gemv_12288x4096_1tsi_768tso_8col_g32.mlir', 'fused_dequant_gemv_12288x4096_1tsi_768tso_8col_g32.mlir.prj', 'fused_dequant_gemv_12288x4096_1tsi_768tso_8col_g32.xclbin']
+[06:59:05 SWGLU] packs : gate=28.3 MB up=28.3 MB dual=56.6 MB
+[06:59:06 SWGLU] ctx dual ok
+[06:59:06 SWGLU] ctx gate ok
+[06:59:06 SWGLU] DUAL  exact=1188/12288 nan=6143 maxULP=13649 >2%=2703
+[06:59:06 SWGLU] GATE  bit-exact vs gold : 12287/12288
+[06:59:06 SWGLU] PERF  seq=2×7.59=15.18 ms vs dual=4.60 ms → gain 10.58 ms/paire
+[06:59:06 SWGLU] E2E proj ×32 layers : 338.6 ms/token
+[06:59:06 SWGLU] → OUT/SWIGLU_DUAL.json
