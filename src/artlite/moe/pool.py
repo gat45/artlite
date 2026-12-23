@@ -39,11 +39,14 @@ batch and ~0.16 ms alone in a decode step. Where the file's experts exceed 1.2 t
 MoE cache's rule: the page cache could not keep them; ``settings.DIRECT_IO``), the experts are read past the page cache
 instead (``_Reads``: ``_native.FileReads``' direct reads of the experts' rows into a staging buffer, the adjacent
 experts of a tensor in one read, then packed from there; a decode miss ~1.1 ms on Strix Halo's SSD, the pages faulted
-in through the mapping ~1.5 ms; a prefill visit's 128 experts ~70 ms, 3.1 GB/s, through the mapping ~1.3 GB/s). A
-decode step's misses are read past it only where the experts that no slot holds exceed it too; else the same reads go
+in through the mapping ~1.5 ms; a prefill visit's 128 experts ~70 ms, 3.1 GB/s, through the mapping ~1.3 GB/s). A decode step's misses are read past it only where the experts that no slot holds exceed it too; else the same reads go
 through the page cache, which then keeps the experts the steps miss (``_Reads.steps``). On a machine of 32 GB with a
 pool of 16 GB, the misses through the cache make the decode 2% faster over a 584-token reply after a 32K prompt, and
-more as the session goes on; a prompt's staging through the cache took 1.35x as long cold, so it stays direct."""
+more as the session goes on; a prompt's staging through the cache took 1.35x as long cold, so it stays direct.
+
+The decode's eviction is the per-layer LRU (``settings.POOL_DECAY`` 1); below 1 it is LFRU: the slots of no expert the
+step uses whose expert's use count, counted once a step and decayed by the factor after it, is lowest go first (LRU on
+ties)."""
 
 import os
 import time
@@ -144,6 +147,8 @@ class ExpertPool:
         self.expert = {L: np.full(self.C, -1, np.int64) for L in self.layers}  # (each slot's expert, -1: empty)
         self.slot = {L: np.full(self.E, -1, np.int64) for L in self.layers}  # (each expert's slot, -1: not resident)
         self.last = {L: np.zeros(self.C, np.int64) for L in self.layers}  # (each slot's last use: ``clock``)
+        self.freq = {L: np.zeros(self.E, np.float64) for L in self.layers}  # (each expert's decaying use count)
+        self.decay = settings.POOL_DECAY.get()  # (1: LRU; below 1: LFRU over ``freq``, ``settings.POOL_DECAY``)
         self.clock = 0
         self.missed = np.empty((self.C, 2), np.int64)  # (a step's misses: expert, slot)
         self._blocks: dict[int, list] = {}

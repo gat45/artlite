@@ -145,6 +145,21 @@ def _present(raw: str | None) -> bool:
     return raw is not None
 
 
+def _fraction(name: str) -> Callable[[str | None], float]:
+    """A number in (0, 1], 1 when unset or empty."""
+    def parse(raw: str | None) -> float:
+        if raw is None or raw == "":
+            return 1.0
+        try:
+            value = float(raw)
+        except ValueError:
+            raise ValueError(f"{name}: expected a number in (0, 1], got {raw!r}") from None
+        if not 0.0 < value <= 1.0:
+            raise ValueError(f"{name}: expected a number in (0, 1], got {raw!r}")
+        return value
+    return parse
+
+
 # ---------------------------------------------------------------------------
 # The declarations
 # ---------------------------------------------------------------------------
@@ -254,6 +269,12 @@ DIRECT_IO = _declare(
     "file cache: ``auto`` (where the file's experts exceed 1.2 times the available memory, llama.cpp's rule; a decode "
     "step's misses only where the experts that no slot holds exceed it too), ``1`` (always), ``0`` (never: through the "
     "file's mapping)", _lower("auto"))
+POOL_DECAY = _declare(
+    "POOL_DECAY", "string", "1 (LRU; e.g. 0.9: LFRU)",
+    "an expert pool's eviction (``--moe-slots``): ``1`` is the per-layer LRU (the least recently used slot that the step "
+    "does not use); below ``1``, the least frequently used with each expert's use count decayed by this factor after "
+    "each step (LFRU: on Qwen4's 16-step trace 76.1% resident at 32 slots instead of 74.8%, the same at 64 and 128)",
+    _fraction("ARTLITE_POOL_DECAY"))
 LARGE_PAGES = _declare(
     "LARGE_PAGES", "flag", OFF, "Windows: host buffers of 2 MB and more on 2 MB pages (``MEM_LARGE_PAGES``) where the "
     "account holds the \"Lock pages in memory\" right, else 4 KB pages (``artlite-probe --pages`` reports which)",

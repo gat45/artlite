@@ -174,7 +174,8 @@ class Mailbox:
         """Layer L's experts, the k-th's, in slots and its go in time."""
         pool = self.pool
         pool.clock += 1
-        got = self.box.serve(k, pool.slot[L], pool.expert[L], pool.last[L], pool.clock, pool.missed)
+        got = self.box.serve(k, pool.slot[L], pool.expert[L], pool.last[L], pool.clock, pool.missed,
+                             freq=pool.freq[L], decay=pool.decay)
         if got is None:
             return False
         n, m = got

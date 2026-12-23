@@ -34,9 +34,13 @@ constexpr int64_t kUs = 1000;  // (ns)
 // step comes before the poll starts.
 constexpr int64_t kMargin = 250 * kUs;
 
-// The slots of a layer's n distinct experts ``ids`` (``PoolMailbox::serve``); returns the misses.
+// The slots of a layer's n distinct experts ``ids`` (``PoolMailbox::serve``); returns the misses. Without a decaying
+// use count: the least recently used slots (a step's own experts last). With one (``s.decay`` below 1): the slots whose
+// expert's decaying count is lowest first, then the least recently used; each step's experts count once, the others'
+// counts are multiplied by ``s.decay`` after the step.
 int64_t to_slots(const int64_t* ids, size_t n, const PoolSlots& s, int64_t clock, int64_t* miss) {
   if (int64_t(n) > s.C) throw Error(std::format("a step of {} experts for {} slots", n, s.C));
+  const bool decay = s.freq != nullptr && s.decay < 1.0;
   int64_t m = 0;
   for (size_t i = 0; i < n; i++) {
     const int64_t e = ids[i];
@@ -48,7 +52,11 @@ int64_t to_slots(const int64_t* ids, size_t n, const PoolSlots& s, int64_t clock
   if (m) {
     std::vector<int64_t> order(size_t(s.C));
     std::iota(order.begin(), order.end(), int64_t(0));
-    std::partial_sort(order.begin(), order.begin() + m, order.end(), [&s](int64_t a, int64_t b) {
+    auto used = [&s, clock](int64_t f) { return s.last[f] == clock; };  // (slots of the step's own experts)
+    auto count = [&s](int64_t f) { return s.expert[f] >= 0 ? s.freq[s.expert[f]] : -1.0; };
+    std::partial_sort(order.begin(), order.begin() + m, order.end(), [&](int64_t a, int64_t b) {
+      if (used(a) != used(b)) return !used(a);  // (the step's own experts are evicted last; empty slots first)
+      if (decay && count(a) != count(b)) return count(a) < count(b);
       return s.last[a] != s.last[b] ? s.last[a] < s.last[b] : a < b;
     });
     for (int64_t j = 0; j < m; j++) {
@@ -60,6 +68,16 @@ int64_t to_slots(const int64_t* ids, size_t n, const PoolSlots& s, int64_t clock
     }
   }
   for (size_t i = 0; i < n; i++) s.last[s.slot[ids[i]]] = clock;
+  if (s.freq != nullptr) {
+    std::vector<uint8_t> used(size_t(s.E), 0);
+    for (size_t i = 0; i < n; i++) {
+      used[size_t(ids[i])] = 1;
+      s.freq[ids[i]] += 1.0;  // (the step's experts count once)
+    }
+    if (decay)
+      for (int64_t e = 0; e < s.E; e++)
+        if (!used[size_t(e)]) s.freq[e] *= s.decay;
+  }
   return m;
 }
 

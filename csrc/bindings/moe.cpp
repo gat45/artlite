@@ -128,21 +128,24 @@ void bind_moe(nb::module_& m) {
       .def(
           "serve",
           [](Mailbox& self, size_t k, Array<int64_t> slot, Array<int64_t> expert, Array<int64_t> last, int64_t clock,
-             Array<int64_t, 2> miss) -> std::optional<std::pair<int64_t, int64_t>> {
+             Array<int64_t, 2> miss, std::optional<Array<double>> freq, double decay) -> std::optional<std::pair<int64_t, int64_t>> {
             const size_t E = slot.shape(0), C = expert.shape(0);
             if (last.shape(0) != C || miss.shape(0) < C || miss.shape(1) != 2)
               throw artlite::Error("PoolMailbox.serve: the slots' experts, clocks and the misses' pairs: C entries");
+            if (freq && freq->shape(0) != E) throw artlite::Error("PoolMailbox.serve: freq: E entries");
+            if (!(decay > 0.0 && decay <= 1.0)) throw artlite::Error("PoolMailbox.serve: decay in (0, 1]");
             nb::gil_scoped_release release;
-            const auto got = self.serve(k, {slot.data(), expert.data(), last.data(), int64_t(E), int64_t(C)}, clock,
-                                        miss.data());
+            const auto got = self.serve(k, {slot.data(), expert.data(), last.data(), int64_t(E), int64_t(C),
+                                            freq ? freq->data() : nullptr, decay}, clock, miss.data());
             if (!got) return std::nullopt;
             return std::pair(got->experts, got->misses);
           },
           "k"_a, "slot"_a.noconvert(), "expert"_a.noconvert(), "last"_a.noconvert(), "clock"_a,
-          "miss"_a.noconvert(),
+          "miss"_a.noconvert(), "freq"_a.none(), "decay"_a = 1.0,
           "Layer k's experts in slots once its routing came: slot (E), expert and last (C) updated at clock, the "
-          "misses' (expert, slot) in miss (C x 2). Returns (experts, misses), the go given where nothing missed; None: "
-          "too late, the step does not count.")
+          "misses' (expert, slot) in miss (C x 2). freq (E, optional) and decay (below 1: LFRU over the decaying use "
+          "counts) as artlite::PoolSlots. Returns (experts, misses), the go given where nothing missed; None: too "
+          "late, the step does not count.")
       .def("go", &Mailbox::go, "k"_a, "Layer k's go, its misses packed; False: too late, the step does not count.")
       .def("release", &Mailbox::release, "Every layer's go: a step given up runs to its end.");
 }

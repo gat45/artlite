@@ -43,6 +43,23 @@ def test_serve() -> None:
         serve(0, list(range(6, 11)))
 
 
+def test_serve_decay(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a decaying use count (``ARTLITE_POOL_DECAY`` 0.9), a step's misses take, among the slots of none of its
+    experts, the slot whose expert's decaying count is lowest (LRU on ties), the step's own slots last: expert 2, used
+    in each of the first two steps (count 2), keeps its slot while expert 1's count (0.9 after a step without it) is
+    the lowest."""
+    monkeypatch.setenv("ARTLITE_POOL_DECAY", "0.9")
+    pool = Recorded(C=4, E=16)
+    serve = Routed(pool).serve
+    at = [pool.slot_at(0, s) for s in range(4)]
+    assert serve(0, [1, 2]) == [0, 1]
+    assert serve(0, [2, 3, 4]) == [1, 2, 3]
+    assert serve(0, [5]) == [0]  # (expert 1's count: the lowest)
+    pool.done.clear()
+    assert serve(0, [1, 5]) == [2, 0]  # (LRU would give [1, 0]: experts 3 and 4 tie at 0.9, the lower slot wins)
+    assert pool.done == [(0, [(1, at[2])])] and pool.freq[0][5] == 2.0 and pool.freq[0].size == 16
+
+
 def test_ring() -> None:
     """A chunk's visits pack every expert the slots do not hold into the ring's half of the visit (in id order; a layer
     never filled: its empty slots take the lowest ids first), two visits ahead of the routing; once a visit's experts

@@ -9,12 +9,15 @@
 namespace artlite {
 
 /// One MoE layer's slots of an expert pool (``moe.pool.ExpertPool``): each of the E experts' slot (-1: not resident),
-/// each of the C slots' expert (-1: empty) and last use (a clock; 0: never).
+/// each of the C slots' expert (-1: empty) and last use (a clock; 0: never). ``freq`` (optional, E entries): each
+/// expert's use count, counted once a step and decayed by ``decay`` after it (below 1: LFRU eviction; nullptr or 1: LRU).
 struct PoolSlots {
   int64_t* slot;
   int64_t* expert;
   int64_t* last;
   int64_t E, C;
+  double* freq = nullptr;
+  double decay = 1.0;
 };
 
 /// The host's side of a pooled decode step's waits (``moe.mailbox``: the protocol). After each MoE layer's routing the
