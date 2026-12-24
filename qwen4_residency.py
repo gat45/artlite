@@ -135,6 +135,9 @@ def predict_eval(steps, layers, miss_sets, k_values=(8, 16, 32)):
         for s in range(len(steps) - 1):
             current, previous = seq[s], (seq[s - 1] if s > 0 else None)
             nxt = set(steps[s + 1][L])
+            # Advance once per layer-step, independent of the order/number of budgets.
+            ema = 0.7 * ema + 0.3 * current
+            ranking = np.argsort(-ema, kind="stable")
             for k in k_values:
                 preds = {
                     "persistence": tuple(np.argsort(-current, kind="stable")[:k]),
@@ -144,9 +147,7 @@ def predict_eval(steps, layers, miss_sets, k_values=(8, 16, 32)):
                         preds[mode] = ug.tensor_hint(current, previous, lambda t: t, k, alpha=0.5, mode=mode)
                     except Exception:
                         preds[mode] = tuple(np.argsort(-current, kind="stable")[:k])
-                ema_new = 0.7 * ema + 0.3 * current
-                preds["ema"] = tuple(np.argsort(-ema_new, kind="stable")[:k])
-                ema = ema_new
+                preds["ema"] = tuple(ranking[:k])
                 for m, p in preds.items():
                     res[k][m][0] += len(set(p) & nxt)
                     res[k][m][1] += len(nxt)
